@@ -1,0 +1,57 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev binutils make python3 gnu-efi
+
+      - name: Locate GNU-EFI
+        run: |
+          lds=$(dpkg -L gnu-efi | grep '/elf_x86_64_efi.lds$' | head -1)
+          efi_h=$(dpkg -L gnu-efi | grep '/efi/efi.h$' | head -1)
+          echo "EFI_LIBDIR=$(dirname "$lds")" >> "$GITHUB_ENV"
+          echo "EFI_INCLUDE=$(dirname "$efi_h")" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: make -C efi test
+
+      - name: Build
+        run: make -C efi all EFI_LIBDIR="$EFI_LIBDIR" EFI_INCLUDE="$EFI_INCLUDE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cmp-preboot
+          path: efi/build/preboot/cmp-preboot.efi
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cmp-preboot
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" cmp-preboot.efi --repo "$GITHUB_REPOSITORY" --generate-notes

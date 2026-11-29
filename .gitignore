@@ -1,0 +1,5 @@
+/efi/build/
+*.o
+__pycache__/
+*.pyc
+*.dSYM/
