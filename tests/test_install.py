@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
         installer.LANG = "en"
         self.assertEqual(installer.grid_lines(installer.mask_grid(0, self.gpu.tpcs))[-1],
                          "Open TPCs 61/64, SMs 122/128")
-        result = self.wizard(["y", "y", "1", "6 2", "", "n", "0", "0", "n", "n"])
+        result = self.wizard(["y", "y", "1", "6 2", "", "n", "0", "0", "n", "n", "n"])
         self.assertEqual(result["tpc6"], 0)
         text = self.output.getvalue()
         self.assertIn("Edit the TPC mask matrix", text)
@@ -246,31 +246,32 @@ int main(int argc, char **argv) {
         self.assertIn("不一致", gpu.error)
 
     def test_default_wizard(self):
-        result = self.wizard([""] * 7)
+        result = self.wizard([""] * 8)
         self.assertEqual(result, {"ecid": ECID, "device": 0x2082, "initialize": 1})
         self.assertIsNone(self.wizard(["n"]))
 
     def test_full_unlock_wizard(self):
-        result = self.wizard(["y", "y", "1", "a", "", "", "4", "1", "y", "y", "123", "456"])
+        result = self.wizard(["y", "y", "1", "a", "", "", "4", "1", "y", "y", "y", "123", "456"])
         self.assertEqual(result["pci_device_id"], 0x20f1)
         self.assertEqual(result["subsystem_id"], 0x145f)
         self.assertEqual(result["iddq"], 0x123)
         self.assertEqual(result["speedo"], 0x456)
         self.assertEqual(result["mig_prepare"], 1)
+        self.assertEqual(result["p2p"], 1)
         self.assertEqual(result["tpc128"], 1)
         self.assertTrue(all(result[f"tpc{i}"] == 0 for i in range(8)))
         self.assertEqual(result["gpc"], 0)
 
     def test_matrix_starts_from_detected_masks(self):
         # GPC6 = 0x04: toggling (6, 2) opens it; the other detected bad TPCs stay masked.
-        result = self.wizard(["y", "y", "1", "6 2", "", "n", "0", "0", "n", "n"])
+        result = self.wizard(["y", "y", "1", "6 2", "", "n", "0", "0", "n", "n", "n"])
         self.assertEqual(tuple(result[f"tpc{i}"] for i in range(8)), (0, 32, 0, 0, 0, 0, 0, 64))
         self.assertEqual(result["gpc"], 0)
         self.assertNotIn("tpc128", result)
         self.assertNotIn("tpc_clear", result)
 
     def test_matrix_unchanged_or_cancelled_keeps_topology(self):
-        for answers in (["y", "y", "1", ""] + [""] * 4, ["y", "y", "1", "q"] + [""] * 4):
+        for answers in (["y", "y", "1", ""] + [""] * 5, ["y", "y", "1", "q"] + [""] * 5):
             result = self.wizard(answers)
             self.assertFalse(any(key == "gpc" or key.startswith("tpc") for key in result), answers)
 
@@ -295,7 +296,7 @@ int main(int argc, char **argv) {
         self.assertEqual(lines[-1], "开放 TPC 61/64，SM 122/128")
 
     def test_relative_topology_and_nafll(self):
-        result = self.wizard(["y", "n", "2", "20", "0", "y", "y", "2", "0", "n", "n"])
+        result = self.wizard(["y", "n", "2", "20", "0", "y", "y", "2", "0", "n", "n", "n"])
         self.assertEqual(result["tpc_clear"], 32)
         self.assertEqual(result["reconfig_force"], 1)
         self.assertEqual(result["nafll_repair"], 1)
@@ -304,7 +305,7 @@ int main(int argc, char **argv) {
 
     def test_changed_device_id_uses_native_match(self):
         gpu = replace(self.gpu, device=0x20f1)
-        result = self.wizard([""] * 8, gpu)
+        result = self.wizard([""] * 9, gpu)
         self.assertEqual(result["device"], 0x2082)
 
     def test_hex_input_bounds_and_optional_values(self):
@@ -531,7 +532,7 @@ int main(int argc, char **argv) {
               mock.patch.object(installer, "discover_esps", return_value=[self.esp]),
               mock.patch.object(installer, "run", side_effect=AssertionError("no commands expected")),
               mock.patch.object(installer, "install", side_effect=AssertionError("no install expected")),
-              mock.patch("builtins.input", side_effect=[""] * 9), contextlib.redirect_stdout(self.output)):
+              mock.patch("builtins.input", side_effect=[""] * 10), contextlib.redirect_stdout(self.output)):
             result = installer.main(["--dry-run", "--efi", str(self.image), "--esp", str(self.root)])
         self.assertEqual(result, 0)
         self.assertFalse((self.root / "EFI").exists())

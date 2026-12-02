@@ -37,7 +37,7 @@ int main(void)
         {"gen4", CMP_FIELD_GEN4, 1}, {"gen3_disable", CMP_FIELD_GEN3_DISABLE, 1},
         {"gen3_boot_disable", CMP_FIELD_GEN3_BOOT_DISABLE, 1},
         {"dev_id", CMP_FIELD_DEV_ID, 65535}, {"iddq", CMP_FIELD_IDDQ, UINT32_MAX},
-        {"speedo", CMP_FIELD_SPEEDO, UINT32_MAX}
+        {"speedo", CMP_FIELD_SPEEDO, UINT32_MAX}, {"p2p", CMP_FIELD_P2P, 1}
     };
     assert(!c.initialize && !c.present && !c.mig_prepare);
     assert(!cmp_config_needs_booter(&c));
@@ -147,5 +147,20 @@ int main(void)
     assert(cmp_config_resolve(&set, 0x2082, 0, 0, &resolved, &index) == 1 && index == CMP_MAX_CONFIGS);
     strcpy(text, BASE "---\nversion=2\necid=0x000000000000000000000002\ndevice=0x2082\n");
     assert(cmp_config_set_parse(text, strlen(text), &set) == -1);
+
+    /* P2P field: booter requirement, inheritance and per-card override */
+    c = parse(BASE "p2p=0x1\n");
+    assert((c.present & (1u << CMP_FIELD_P2P)) && c.values[CMP_FIELD_P2P] == 1);
+    assert(cmp_config_needs_booter(&c));
+    c = parse(BASE "p2p=0x0\n");
+    assert((c.present & (1u << CMP_FIELD_P2P)) && c.values[CMP_FIELD_P2P] == 0);
+    assert(!cmp_config_needs_booter(&c));
+    strcpy(text, "version=1\nscope=all\ndevice=0x2082\np2p=0x1\n"
+                 "---\n" BASE "p2p=0x0\n");
+    assert(cmp_config_set_parse(text, strlen(text), &set) == 0);
+    assert(cmp_config_resolve(&set, 0x2082, 0x12345678, UINT64_C(0x9abcdef001234567), &resolved, &index) == 1);
+    assert(resolved.values[CMP_FIELD_P2P] == 0 && !cmp_config_needs_booter(&resolved));
+    assert(cmp_config_resolve(&set, 0x2082, 0, 99, &resolved, &index) == 1);
+    assert(resolved.values[CMP_FIELD_P2P] == 1 && cmp_config_needs_booter(&resolved));
     return 0;
 }

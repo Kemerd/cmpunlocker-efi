@@ -12,6 +12,7 @@ Supported:
 - VRAM 10GB → 40GB
 - PCI device ID / subsystem ID
 - MIG preparation
+- PCIe P2P (multi-GPU peer-to-peer)
 
 Once configuration is done, the program starts the next-stage loader via `LoadImage` / `StartImage`. Nothing stays resident.
 
@@ -102,7 +103,7 @@ Every record must have:
 | `device=0x...` | PCI Device ID to match. The 170HX is `0x2082` |
 | `scope=all` or `ecid=0x...` | One of the two. `scope=all` matches every card with that `device` (at most one such record; also applies to cards whose ECID can't be read); `ecid` matches a single card (24 hex digits), up to 16 records, no duplicates |
 
-A per-card record inherits any field it doesn't set from the global record with the same `device`; fields it does set take precedence. `initialize` and `mig_prepare` can be set to `0x0` in a per-card record to turn off the global setting; for `nafll_repair`, `reconfig_force` and `tpc128`, `0x0` is the same as leaving the field out, so a global setting can't be turned off per card.
+A per-card record inherits any field it doesn't set from the global record with the same `device`; fields it does set take precedence. `initialize`, `mig_prepare` and `p2p` can be set to `0x0` in a per-card record to turn off the global setting; for `nafll_repair`, `reconfig_force` and `tpc128`, `0x0` is the same as leaving the field out, so a global setting can't be turned off per card.
 
 Besides `device`, a card also matches if its current ID equals the record's `pci_device_id` or `dev_id` target, so a card whose ID was already changed still matches after a warm reboot.
 
@@ -179,17 +180,24 @@ Normally you only need `pcie`. Conflicts: `gen3_disable`/`gen3_boot_disable` can
 | --- | --- | --- |
 | `mig_prepare` | `0x0` / `0x1` | Enables the MIG capability. Keeps the hardware's own defective-TPC masks and won't force them open; with `initialize` on, the topology initialization follows the same constraint |
 
+**PCIe P2P**
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `p2p` | `0x0` / `0x1` | `0x1` clears the volatile P2P security fuse and opens `P2P_PLM` write permissions via Booter; a per-card record can set `0x0` to override a global setting |
+
 #### Execution order
 
 Each card goes through these steps in order; unconfigured steps are skipped:
 
 1. VRAM initialization (`initialize`)
-2. Fuse writes (`gpc`, `tpc*`, `gen*`, `dev_id`, `iddq`, `speedo`)
+2. Fuse writes (`gpc`, `tpc*`, `gen*`, `dev_id`, `iddq`, `speedo`, `p2p`)
 3. Relative TPC actions (`tpc_clear*`, `reconfig_force`, `tpc128`)
-4. Topology initialization (`initialize`) or standalone NAFLL repair (`nafll_repair`)
-5. PCIe training (`pcie`)
-6. PCI Device ID, subsystem ID
-7. MIG preparation
+4. P2P permission enablement (`p2p=0x1`)
+5. Topology initialization (`initialize`) or standalone NAFLL repair (`nafll_repair`)
+6. PCIe training (`pcie`)
+7. PCI Device ID, subsystem ID
+8. MIG preparation
 
 When the software-fuse CP select is enabled, the current values of untouched items are copied over so they stay the same. Every fuse write is read back; on failure, the fuse registers written so far are rolled back.
 

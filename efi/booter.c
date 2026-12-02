@@ -11,6 +11,13 @@
 #define WPR2_LO 0x001fa824u
 #define WPR2_HI 0x001fa828u
 #define EMPTY_WPR 0x1ffffe00u
+#define P2P_PLM 0x0013affcu
+#define P2P_WRITE_LEVELS 0x70u
+
+enum booter_recipe {
+    BOOTER_PREPARATION,
+    BOOTER_P2P_PERMISSION
+};
 
 struct boot_context {
     const cmp_gpu_io *io;
@@ -293,10 +300,10 @@ static int cleanup_wpr2_permissions(struct boot_context *ctx)
     return CMP_BOOTER_OK;
 }
 
-int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device)
+static int run_recipe(const cmp_gpu_io *io, uint16_t device, enum booter_recipe recipe)
 {
     struct boot_context ctx = {0};
-    uint32_t value;
+    uint32_t value, permission = 0, target_permission = 0;
     size_t i;
     int result;
     if (!io || !io->mmio.read || !io->mmio.write || !io->stall_us ||
@@ -311,6 +318,20 @@ int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device)
     if (!(value & 0x30u)) return CMP_BOOTER_UNSUPPORTED;
     if (read_control(&ctx, WPR2_HI, &value)) return CMP_BOOTER_IO_ERROR;
     if (value != 0) return CMP_BOOTER_UNSUPPORTED;
+    if (recipe == BOOTER_P2P_PERMISSION) {
+        if (read_control(&ctx, WPR2_LO, &value)) return CMP_BOOTER_IO_ERROR;
+        if (value != EMPTY_WPR) {
+            trace(&ctx, WPR2_LO, EMPTY_WPR, value);
+            return CMP_BOOTER_UNSUPPORTED;
+        }
+        result = read_reg(&ctx, P2P_PLM, &permission);
+        if (result != CMP_BOOTER_OK) return result;
+        target_permission = permission | P2P_WRITE_LEVELS;
+        if (target_permission == permission) {
+            trace(&ctx, P2P_PLM, target_permission, permission);
+            return CMP_BOOTER_OK;
+        }
+    }
     if (io->allocate(io->mmio.context, CMP_BOOTER_ARENA_SIZE, &ctx.arena))
         return ctx.arena.cpu ? CMP_BOOTER_UNSAFE : CMP_BOOTER_IO_ERROR;
     if (!ctx.arena.cpu || ctx.arena.size < CMP_BOOTER_ARENA_SIZE ||
@@ -319,6 +340,17 @@ int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device)
         goto cleanup;
     }
     prepare_arena(&ctx, device);
+    if (recipe == BOOTER_P2P_PERMISSION) {
+        result = fire(&ctx, P2P_PLM, target_permission);
+        if (result != CMP_BOOTER_OK) goto cleanup;
+        result = fire(&ctx, WPR2_HI, 0);
+        if (result != CMP_BOOTER_OK) goto cleanup;
+        result = read_reg(&ctx, P2P_PLM, &value);
+        if (result != CMP_BOOTER_OK) goto cleanup;
+        trace(&ctx, P2P_PLM, target_permission, value);
+        if (value != target_permission) result = CMP_BOOTER_VERIFY_FAILED;
+        goto cleanup;
+    }
     for (i = 0; i < sizeof(preparation) / sizeof(preparation[0]); i++) {
         if (io->mmio.read(io->mmio.context, preparation[i].address, &value)) {
             result = CMP_BOOTER_IO_ERROR;
@@ -343,4 +375,14 @@ cleanup:
     if (ctx.running) return CMP_BOOTER_UNSAFE;
     if (io->release(io->mmio.context, &ctx.arena)) return CMP_BOOTER_UNSAFE;
     return result;
+}
+
+int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device)
+{
+    return run_recipe(io, device, BOOTER_PREPARATION);
+}
+
+int cmp_booter_enable_p2p(const cmp_gpu_io *io, uint16_t device)
+{
+    return run_recipe(io, device, BOOTER_P2P_PERMISSION);
 }

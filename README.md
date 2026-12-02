@@ -12,6 +12,7 @@
 - 显存 10GB → 40GB
 - PCI 设备 ID / 子系统 ID
 - MIG 准备
+- PCIe P2P（多卡直连）
 
 程序跑完配置后用 `LoadImage` / `StartImage` 拉起下一级引导器，自身不驻留。
 
@@ -102,7 +103,7 @@ Linux 换成对应的 GRUB / shim / systemd-boot 路径。需要传参可以加 
 | `device=0x...` | 要匹配的 PCI Device ID，170HX 是 `0x2082` |
 | `scope=all` 或 `ecid=0x...` | 二选一。`scope=all` 匹配所有该 `device` 的卡，最多一条，读不到 ECID 的卡也会按它配置；`ecid` 只匹配某一张卡（24 位十六进制），最多 16 条，不能重复 |
 
-单卡记录会继承同 `device` 全局记录里它没写的字段，自己写了的以自己为准。`initialize`、`mig_prepare` 可以在单卡记录里写 `0x0` 关掉全局的设置；`nafll_repair`、`reconfig_force`、`tpc128` 写 `0x0` 等于没写，全局开了的话单卡关不掉。
+单卡记录会继承同 `device` 全局记录里它没写的字段，自己写了的以自己为准。`initialize`、`mig_prepare`、`p2p` 可以在单卡记录里写 `0x0` 关掉全局的设置；`nafll_repair`、`reconfig_force`、`tpc128` 写 `0x0` 等于没写，全局开了的话单卡关不掉。
 
 匹配时，除了 `device`，卡当前的 ID 等于记录里 `pci_device_id` 或 `dev_id` 的目标值也算匹配，热重启后 ID 已被改过的卡照样能对上。
 
@@ -179,17 +180,24 @@ GA100 有 8 个 GPC，每个 GPC 8 个 TPC，每个 TPC 2 个 SM，满配 128 SM
 | --- | --- | --- |
 | `mig_prepare` | `0x0` / `0x1` | 打开 MIG 能力。会保留硬件本身的坏 TPC 屏蔽，不会强行打开；开了 `initialize` 时拓扑初始化也会按这个约束走 |
 
+**PCIe P2P**
+
+| 字段 | 取值 | 说明 |
+| --- | --- | --- |
+| `p2p` | `0x0` / `0x1` | `0x1` 清除易失性 P2P 安全熔丝并通过 Booter 开放 `P2P_PLM` 写权限；单卡可写 `0x0` 覆盖全局 |
+
 #### 执行顺序
 
 每张卡按下面的顺序执行，没配置的步骤跳过：
 
 1. 显存初始化（`initialize`）
-2. 熔丝写入（`gpc`、`tpc*`、`gen*`、`dev_id`、`iddq`、`speedo`）
+2. 熔丝写入（`gpc`、`tpc*`、`gen*`、`dev_id`、`iddq`、`speedo`、`p2p`）
 3. 相对 TPC 操作（`tpc_clear*`、`reconfig_force`、`tpc128`）
-4. 拓扑初始化（`initialize`）或单独的 NAFLL 修复（`nafll_repair`）
-5. PCIe 训练（`pcie`）
-6. PCI Device ID、子系统 ID
-7. MIG 准备
+4. P2P 权限开放（`p2p=0x1`）
+5. 拓扑初始化（`initialize`）或单独的 NAFLL 修复（`nafll_repair`）
+6. PCIe 训练（`pcie`）
+7. PCI Device ID、子系统 ID
+8. MIG 准备
 
 启用软件熔丝 CP 选择时，没改的项目会把当前值同步过去，保持不变。熔丝写入每一步都会读回校验，失败就回滚本次已写入的熔丝寄存器。
 

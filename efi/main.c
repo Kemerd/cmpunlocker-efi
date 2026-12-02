@@ -339,6 +339,15 @@ static EFI_STATUS apply_config(EFI_PCI_IO *pci, UINT16 device, UINT32 high, UINT
             outcome = EFI_DEVICE_ERROR;
         }
     }
+    if (!EFI_ERROR(outcome) && (requested.present & (1u << CMP_FIELD_P2P)) &&
+        requested.values[CMP_FIELD_P2P]) {
+        result = cmp_booter_enable_p2p(&gpu_io, requested.device);
+        log_line(L"P2P-PERMISSION-RESULT %d\r\n", result);
+        if (result == CMP_BOOTER_UNSAFE)
+            disable_gpu(pci, restore_pci_attributes);
+        if (result != CMP_BOOTER_OK)
+            outcome = EFI_DEVICE_ERROR;
+    }
     if (requested.initialize) {
         result = cmp_initialize_topology(&requested, &gpu_io);
         log_line(L"TOPOLOGY-INITIALIZE-RESULT %d\r\n", result);

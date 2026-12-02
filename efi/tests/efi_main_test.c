@@ -18,8 +18,8 @@ struct mock_gpu {
     UINT32 failing_offset;
     UINTN failing_read;
     int init_result, fuse_result, memory_result;
-    UINTN capabilities, fuse_calls;
-    int capability_result;
+    UINTN capabilities, fuse_calls, p2p_calls;
+    int capability_result, p2p_result;
     BOOLEAN unstable_ecid, pci_error;
 };
 
@@ -247,6 +247,13 @@ int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device)
     assert(device == card->device);
     ++card->initialized;
     return card->init_result;
+}
+int cmp_booter_enable_p2p(const cmp_gpu_io *io, uint16_t device)
+{
+    struct mock_gpu *card = io->mmio.context;
+    assert(device == card->device && card->initialized == 1);
+    ++card->p2p_calls;
+    return card->p2p_result;
 }
 int cmp_apply_fuses(const cmp_config *config, const cmp_io *io)
 {
@@ -528,5 +535,22 @@ int main(void)
     config_text = CARD_ONE "pci_device_id=0x1234\nsubsystem_id=0x5678\n";
     assert(boot() == EFI_SUCCESS);
     assert(gpus[0].device == 0x1234 && !gpus[0].initialized);
+
+    /* P2P enable, disable override, and fault isolation */
+    reset(2);
+    config_text = "version=1\nscope=all\ndevice=0x2082\np2p=0x1\n"
+                  "---\n" CARD_TWO "p2p=0x0\n";
+    assert(boot() == EFI_SUCCESS);
+    handed_off(2, 0, EFI_SUCCESS);
+    assert(gpus[0].initialized == 1 && gpus[0].p2p_calls == 1 && gpus[0].fuse_calls == 1);
+    assert(!gpus[1].initialized && !gpus[1].p2p_calls && gpus[1].fuse_calls == 1);
+
+    reset(2);
+    config_text = "version=1\nscope=all\ndevice=0x2082\np2p=0x1\n";
+    gpus[0].p2p_result = CMP_BOOTER_UNSAFE;
+    assert(boot() == EFI_SUCCESS);
+    handed_off(2, 1, EFI_DEVICE_ERROR);
+    assert(gpus[0].p2p_calls == 1 && !gpus[0].restores);
+    assert(gpus[1].p2p_calls == 1 && gpus[1].restores == 1);
     return 0;
 }

@@ -22,13 +22,15 @@ enum cmp_config_field {
     CMP_FIELD_DEV_ID,
     CMP_FIELD_IDDQ,
     CMP_FIELD_SPEEDO,
+    CMP_FIELD_P2P,
     CMP_FIELD_COUNT
 };
 
 #define CMP_PREBOOT_FIELDS (0x1ffu | (1u << CMP_FIELD_GEN3) | \
     (1u << CMP_FIELD_GEN4) | (1u << CMP_FIELD_GEN3_DISABLE) | \
     (1u << CMP_FIELD_GEN3_BOOT_DISABLE) | (1u << CMP_FIELD_DEV_ID) | \
-    (1u << CMP_FIELD_IDDQ) | (1u << CMP_FIELD_SPEEDO))
+    (1u << CMP_FIELD_IDDQ) | (1u << CMP_FIELD_SPEEDO) | \
+    (1u << CMP_FIELD_P2P))
 
 _Static_assert(CMP_FIELD_COUNT <= 32, "config present mask capacity");
 

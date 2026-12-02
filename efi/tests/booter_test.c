@@ -50,6 +50,8 @@ struct fake_gpu {
     uint8_t flushed[CMP_BOOTER_ARENA_SIZE];
     uint8_t expected[CMP_BOOTER_ARENA_SIZE];
     uint32_t sec2[0x1300 / 4];
+    const struct step *recipe;
+    size_t recipe_count;
     uint32_t values[COUNT(steps)];
     unsigned int completion_after_start, poison_after_start;
     uint32_t boot, gfw, gsp, wpr2_lo, mailbox_result;
@@ -116,6 +118,8 @@ static void initialize(struct fake_gpu *gpu, uint16_t device)
     *gpu = (struct fake_gpu){0};
     memset(gpu->guarded, 0xa5, sizeof(gpu->guarded));
     gpu->device = device;
+    gpu->recipe = steps;
+    gpu->recipe_count = COUNT(steps);
     gpu->dma_address = UINT64_C(0x123456789000);
     gpu->boot = 0x170000a1u;
     gpu->gfw = 0x123400ffu;
@@ -170,8 +174,8 @@ static void expected_arena(struct fake_gpu *gpu, unsigned int step)
     for (i = 0; i < 3; ++i)
         put64(data, RADIX + i * 0x1000, gpu->dma_address + RADIX + (i + 1) * 0x1000);
     put32(data, 0x1100, 7);
-    put32(data, 0xf750, steps[step].value);
-    put32(data, 0xf754, steps[step].address);
+    put32(data, 0xf750, gpu->recipe[step].value);
+    put32(data, 0xf754, gpu->recipe[step].address);
     put32(data, 0xf75c, 0x10b9);
     put32(data, 0xf768, EMPTY_WPR);
     put32(data, 0xf76c, 0x001fa824);
@@ -207,9 +211,11 @@ static int fake_flush(void *context, const cmp_dma_buffer *buffer)
     expect(gpu, buffer->cpu == gpu->guarded + GUARD && buffer->address == gpu->dma_address);
     expect(gpu, buffer->size == CMP_BOOTER_ARENA_SIZE && buffer->pages == 23 && buffer->mapping == gpu);
     expect(gpu, gpu->flushes == gpu->starts + 1 && guards_intact(gpu));
-    while (gpu->next_step < PLMS && gpu->values[gpu->next_step] == steps[gpu->next_step].value)
-        ++gpu->next_step;
-    if (gpu->next_step >= COUNT(steps)) {
+    if (gpu->recipe == steps) {
+        while (gpu->next_step < PLMS && gpu->values[gpu->next_step] == steps[gpu->next_step].value)
+            ++gpu->next_step;
+    }
+    if (gpu->next_step >= gpu->recipe_count) {
         ++gpu->protocol_error;
         return -1;
     }
@@ -268,8 +274,8 @@ static int fake_read(void *context, uint32_t offset, uint32_t *value)
         *value = gpu->permissions[(offset - 0x001fa814) / 4];
         return 0;
     }
-    for (i = 0; i < COUNT(steps); ++i)
-        if (offset == steps[i].address) { *value = gpu->values[i]; return 0; }
+    for (i = 0; i < gpu->recipe_count; ++i)
+        if (offset == gpu->recipe[i].address) { *value = gpu->values[i]; return 0; }
     if (offset < SEC2 || offset >= SEC2 + sizeof(gpu->sec2) || (offset & 3)) {
         ++gpu->protocol_error;
         return -1;
@@ -312,17 +318,17 @@ static void execute_payload(struct fake_gpu *gpu)
     expect(gpu, gpu->reset_stage == 3 && gpu->imem == IMAGE_CODE && gpu->dmem == IMAGE_DATA);
     expect(gpu, gpu->imem_controls == 2 && gpu->tags == IMAGE_CODE / 0x100 && gpu->signature_words == 0x180 / 4);
     expect(gpu, gpu->dmem_controls == 1);
-    expect(gpu, gpu->launch_stage == 9 && gpu->next_step < COUNT(steps));
-    if (gpu->next_step >= COUNT(steps)) return;
-    expect(gpu, target == steps[gpu->next_step].address &&
-                value == steps[gpu->next_step].value);
+    expect(gpu, gpu->launch_stage == 9 && gpu->next_step < gpu->recipe_count);
+    if (gpu->next_step >= gpu->recipe_count) return;
+    expect(gpu, target == gpu->recipe[gpu->next_step].address &&
+                value == gpu->recipe[gpu->next_step].value);
     expect(gpu, get32(gpu->flushed + 0xf76c) == 0x001fa824);
     /* Side-effect simulation, not a claim about the hardware's intermediate writes. */
     gpu->wpr2_lo = 0x027fee00u;
     gpu->permissions[0] = (gpu->permissions[0] & ~0xf00u) | 0x800u;
     gpu->permissions[1] = (gpu->permissions[1] & ~0xf00u) | 0x800u;
-    for (i = 0; i < COUNT(steps); ++i)
-        if (steps[i].address == 0x001fa828u) gpu->values[i] = 0x027fee00u;
+    for (i = 0; i < gpu->recipe_count; ++i)
+        if (gpu->recipe[i].address == 0x001fa828u) gpu->values[i] = 0x027fee00u;
     gpu->values[gpu->next_step] = completion == BAD_TARGET ? value ^ 1u : value;
     gpu->wpr2_lo = completion == BAD_WPR ? 0 : get32(gpu->flushed + 0xf768);
     gpu->sec2[0x040 / 4] = completion == BAD_MAILBOX ? 1 : gpu->mailbox_result;
@@ -344,7 +350,7 @@ static int fake_write(void *context, uint32_t offset, uint32_t value)
         ++gpu->write_matches == gpu->fail_write_occurrence) return -1;
     if (offset == 0x001fa814 || offset == 0x001fa818) {
         expect(gpu, gpu->live && !gpu->running && !gpu->dma_owned);
-        expect(gpu, gpu->wpr2_lo == EMPTY_WPR && gpu->next_step == COUNT(steps));
+        expect(gpu, gpu->wpr2_lo == EMPTY_WPR && gpu->next_step == gpu->recipe_count);
         ++gpu->permission_writes;
         if (!gpu->ignore_permission || offset != gpu->permission_fault_address)
             gpu->permissions[(offset - 0x001fa814) / 4] =
@@ -772,6 +778,71 @@ static int wpr2_permission_failure_cases(void)
     return 0;
 }
 
+static int p2p_permission_cases(void)
+{
+    static struct fake_gpu gpu;
+    static const uint32_t sources[] = {0xffffff8fu, 0xa5a50c8fu, UINT32_MAX};
+    static const enum completion failures[] = {
+        BAD_TARGET, BAD_WPR, BAD_RESET_PLM, BAD_MAILBOX, CPU_TIMEOUT, CPU_READ_FAIL
+    };
+    struct step recipe[] = {{0x0013affcu, 0}, {0x001fa828u, 0}};
+    cmp_gpu_io io;
+    size_t i;
+    CHECK(cmp_booter_enable_p2p(NULL, 0x2082) == CMP_BOOTER_UNSUPPORTED);
+    for (i = 0; i < COUNT(sources); ++i) {
+        recipe[0].value = sources[i] | 0x70u;
+        initialize(&gpu, 0x2082);
+        gpu.recipe = recipe;
+        gpu.recipe_count = COUNT(recipe);
+        gpu.wpr2_lo = EMPTY_WPR;
+        gpu.values[0] = sources[i];
+        gpu.values[1] = 0;
+        io = make_io(&gpu);
+        CHECK(cmp_booter_enable_p2p(&io, gpu.device) == CMP_BOOTER_OK);
+        CHECK(gpu.values[0] == recipe[0].value);
+        CHECK(((gpu.values[0] ^ sources[i]) & ~0x70u) == 0);
+        CHECK(gpu.starts == (sources[i] == UINT32_MAX ? 0u : 2u));
+        CHECK(!gpu.protocol_error && !gpu.live);
+        CHECK(cmp_booter_enable_p2p(&io, gpu.device) == CMP_BOOTER_OK);
+        CHECK(gpu.starts == (sources[i] == UINT32_MAX ? 0u : 2u));
+    }
+    recipe[0].value = UINT32_MAX;
+    for (i = 0; i < COUNT(failures); ++i) {
+        int unsafe = failures[i] == CPU_TIMEOUT || failures[i] == CPU_READ_FAIL;
+        initialize(&gpu, 0x2082);
+        gpu.recipe = recipe;
+        gpu.recipe_count = COUNT(recipe);
+        gpu.wpr2_lo = EMPTY_WPR;
+        gpu.values[0] = 0xffffff8fu;
+        gpu.values[1] = 0;
+        gpu.completion = failures[i];
+        io = make_io(&gpu);
+        CHECK(cmp_booter_enable_p2p(&io, gpu.device) ==
+              (unsafe ? CMP_BOOTER_UNSAFE : CMP_BOOTER_VERIFY_FAILED));
+        CHECK(gpu.starts == 1 && gpu.releases == (unsafe ? 0u : 1u));
+        CHECK(!gpu.protocol_error);
+    }
+    initialize(&gpu, 0x2082);
+    gpu.recipe = recipe;
+    gpu.recipe_count = COUNT(recipe);
+    gpu.wpr2_lo = EMPTY_WPR;
+    gpu.values[0] = 0xbadf0000u;
+    gpu.values[1] = 0;
+    io = make_io(&gpu);
+    CHECK(cmp_booter_enable_p2p(&io, gpu.device) == CMP_BOOTER_IO_ERROR);
+    CHECK(!gpu.writes && !gpu.allocations);
+    initialize(&gpu, 0x2082);
+    gpu.recipe = recipe;
+    gpu.recipe_count = COUNT(recipe);
+    gpu.wpr2_lo = 0;
+    gpu.values[0] = 0xffffff8fu;
+    gpu.values[1] = 0;
+    io = make_io(&gpu);
+    CHECK(cmp_booter_enable_p2p(&io, gpu.device) == CMP_BOOTER_UNSUPPORTED);
+    CHECK(!gpu.writes && !gpu.allocations);
+    return 0;
+}
+
 int main(void)
 {
     int result = success_cases();
@@ -781,5 +852,6 @@ int main(void)
     if (!result) result = completion_failure_cases();
     if (!result) result = dma_ownership_cases();
     if (!result) result = wpr2_permission_failure_cases();
+    if (!result) result = p2p_permission_cases();
     return result;
 }

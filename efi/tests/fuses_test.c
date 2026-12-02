@@ -16,7 +16,8 @@ static const uint32_t offsets[] = {
     0x00820250, 0x00820580, 0x00820228,
     0x0082380c, 0x00823810, 0x0082382c, 0x00820520, 0x00088708,
     0x008204d8, 0x008202d4, 0x008204a8, 0x008204ac,
-    0x00820364, 0x00820368, 0x0082036c, 0x008205cc, 0x008205d0
+    0x00820364, 0x00820368, 0x0082036c, 0x008205cc, 0x008205d0,
+    0x00821030
 };
 
 #define REG_COUNT (sizeof(offsets) / sizeof(offsets[0]))
@@ -537,6 +538,37 @@ static int test_optional_fields(void)
     return 0;
 }
 
+static int test_p2p_fuse(void)
+{
+    struct fake fake;
+    cmp_io io = make_io(&fake);
+    unsigned int enabled, value, i;
+    unsigned int p2p_idx = index_of(0x00821030);
+    for (enabled = 0; enabled < 2; ++enabled) {
+        for (value = 0; value < 2; ++value) {
+            cmp_config config = { 0 };
+            init_fake(&fake, (int)enabled);
+            fake.values[p2p_idx] = 0xa5a50000u | value;
+            fake.initial[p2p_idx] = fake.values[p2p_idx];
+            request(&config, CMP_FIELD_P2P, value);
+            CHECK(cmp_apply_fuses(&config, &io) == CMP_FUSES_OK);
+            CHECK(fake.writes == 1u + !enabled);
+            CHECK(fake.values[p2p_idx] == (0xa5a50000u | (value ^ 1u)));
+            for (i = 0; i < REG_COUNT; ++i)
+                if (i != p2p_idx && offsets[i] != EN_SW)
+                    CHECK(fake.values[i] == fake.initial[i]);
+        }
+    }
+    {
+        cmp_config bad = { 0 };
+        init_fake(&fake, 1);
+        request(&bad, CMP_FIELD_P2P, 2);
+        CHECK(cmp_apply_fuses(&bad, &io) == CMP_FUSES_UNSUPPORTED);
+        CHECK(!fake.reads && !fake.writes);
+    }
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -555,6 +587,8 @@ int main(void)
     result = test_cp_seed_and_preserve();
     if (result != 0) return 1;
     result = test_optional_fields();
+    if (result != 0) return 1;
+    result = test_p2p_fuse();
     if (result != 0) return 1;
     result = test_failure_sweeps();
     if (result != 0) return 1;

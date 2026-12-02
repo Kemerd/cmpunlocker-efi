@@ -15,5 +15,6 @@ enum cmp_booter_result {
 #define CMP_BOOTER_ARENA_SIZE 0x17000u
 
 int cmp_booter_prepare(const cmp_gpu_io *io, uint16_t device);
+int cmp_booter_enable_p2p(const cmp_gpu_io *io, uint16_t device);
 
 #endif

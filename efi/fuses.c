@@ -29,6 +29,8 @@ static const struct {
     { CMP_FIELD_GEN4,     0,          0x00088708, 0x00200000, 21, 0x00200000 },
     { CMP_FIELD_GEN3_DISABLE,      0, 0x00820250, 0x00000001, 0, 0 },
     { CMP_FIELD_GEN3_BOOT_DISABLE, 0, 0x00820580, 0x00000001, 0, 0 },
+    /* The secure-only P2P PLM fuse is active high; p2p=1 clears it. */
+    { CMP_FIELD_P2P,               0, 0x00821030, 0x00000001, 0, 0x00000001 },
     { CMP_FIELD_DEV_ID,         0, 0x008204d8, 0x0000ffff, 0, 0 },
     { CMP_FIELD_IDDQ,           0, 0x008202d4, UINT32_MAX, 0, 0 },
     { CMP_FIELD_SPEEDO,         0, 0x008204a8, UINT32_MAX, 0, 0 },

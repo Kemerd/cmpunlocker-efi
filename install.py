@@ -424,6 +424,8 @@ def configure_gpu(gpu):
                 config[field] = value
     if yes(T("启用 MIG 准备", "Enable MIG preparation"), False):
         config["mig_prepare"] = 1
+    if yes(T("启用 PCIe P2P 解锁（多卡直连）", "Enable PCIe P2P unlock (multi-GPU peer-to-peer)"), False):
+        config["p2p"] = 1
     if yes(T("填写高级核心体质参数 IDDQ / Speedo", "Set advanced silicon parameters IDDQ / Speedo"), False):
         for field in ("iddq", "speedo"):
             value = hexadecimal(field, 0xffffffff)

@@ -3,12 +3,12 @@
 static const char *const field_names[CMP_FIELD_COUNT] = {
     "gpc", "tpc0", "tpc1", "tpc2", "tpc3", "tpc4", "tpc5", "tpc6", "tpc7",
     NULL, "gen3", "gen4", "gen3_disable", "gen3_boot_disable",
-    "dev_id", "iddq", "speedo"
+    "dev_id", "iddq", "speedo", "p2p"
 };
 
 static const uint32_t field_masks[CMP_FIELD_COUNT] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xffff, 0x1, 0x1, 0x1, 0x1, 0xffff, UINT32_MAX, UINT32_MAX
+    0xffff, 0x1, 0x1, 0x1, 0x1, 0xffff, UINT32_MAX, UINT32_MAX, 0x1
 };
 
 static void clear_config(cmp_config *config)
@@ -374,5 +374,7 @@ int cmp_config_device_matches(const cmp_config *config, uint16_t device)
 int cmp_config_needs_booter(const cmp_config *config)
 {
     return config && (config->initialize || config->tpc_clear ||
-                      config->tpc_clear2 || config->tpc128);
+                      config->tpc_clear2 || config->tpc128 ||
+                      ((config->present & (1u << CMP_FIELD_P2P)) &&
+                       config->values[CMP_FIELD_P2P]));
 }
