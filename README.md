@@ -24,7 +24,7 @@ First unlock the card's DSOV fuses with [170hx-rir-tool](https://github.com/lixi
 
 ## Linux and Windows
 
-The unlock itself runs before the OS, so it doesn't depend on which one you boot; `boot.cfg` can point to either loader. `install.py` and `linux/cmp-gen4.sh` are Linux only. For Windows, see [Windows install](#windows-install-experimental). This fork has only been tested with Linux and a patched 615.71.09 driver: Windows and the stock NVIDIA drivers are untested, and Windows has no Gen4 restore step yet.
+The unlock itself runs before the OS, so it doesn't depend on which one you boot; `boot.cfg` can point to either loader. `install.py` and `linux/cmp-gen4.sh` are Linux only. For Windows, see [Windows install](#windows-install-experimental). This fork has only been tested with Linux and a patched 615.71.09 driver: Windows and the stock NVIDIA drivers are untested, and so is the Windows Gen4 step.
 
 ## Build
 
@@ -88,6 +88,7 @@ Tested on one card at x8, with a patched 615.71.09 driver loaded: it restored Ge
 - `config.txt`: 40GB and Gen4 on every 170HX, with the 126 SM masks included but commented out
 - `boot.cfg`: starts Windows after the unlock
 - `install.ps1`: copies both and the EFI program to the EFI partition and adds a boot entry
+- `gen4.ps1`: restores Gen4 after the driver loads
 
 Build `cmp-preboot.efi` on Linux (WSL should work too) and turn Secure Boot off. If you use BitLocker, have your recovery key ready. Then, in PowerShell opened as administrator:
 
@@ -95,7 +96,19 @@ Build `cmp-preboot.efi` on Linux (WSL should work too) and turn Secure Boot off.
 powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 -Efi .\efi\build\preboot\cmp-preboot.efi
 ```
 
-This unlocks on the next boot only. Add `-Always` once it works, or use `-Uninstall` to remove it. The card also needs a Windows driver that accepts it, and the driver may drop the link to Gen3; there is no Windows fix for that yet.
+This unlocks on the next boot only. Add `-Always` once it works, or use `-Uninstall` to remove it. The card also needs a Windows driver that accepts it, and the driver may drop the link to Gen3.
+
+To restore Gen4, `gen4.ps1` does the same as the Linux script. So far it has only been run against a simulated card. Windows blocks the registers it needs, so you also need:
+
+1. 64-bit `setpci.exe` from [pciutils](https://github.com/pciutils/pciutils) (its `README.Windows` explains how to build it)
+2. `kldbgdrv.sys` from Microsoft's WinDbg, copied to `C:\Windows\System32`
+3. Kernel debugging on. `-Install` turns it on after asking. This lowers Windows' security, some anti-cheat won't run with it, and BitLocker may ask for your recovery key
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\windows\gen4.ps1 -SetPci C:\pciutils\setpci.exe -Install
+```
+
+Restart, then look at `C:\Program Files\cmp-gen4\gen4.log`. `-Uninstall` removes it and turns debugging back off if the script turned it on.
 
 ### Manual install
 
