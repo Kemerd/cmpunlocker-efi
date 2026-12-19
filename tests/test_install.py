@@ -257,8 +257,9 @@ int main(int argc, char **argv) {
 
     def test_default_profile(self):
         result = self.wizard(["", ""], profile=True)
-        self.assertEqual((result["ecid"], result["vram48"], result["tpc5"], result["pcie"]), (ECID, 1, 0x10, 4))
-        self.assertEqual(len(result), 14)
+        self.assertEqual((result["ecid"], result["initialize"], result["tpc5"], result["pcie"]), (ECID, 1, 0x10, 4))
+        self.assertNotIn("vram48", result)  # 48GB stays opt-in
+        self.assertEqual(len(result), 13)
         path = self.root / "profile.txt"
         self.assertIsNone(installer.default_profile(path))
         for text in ("ecid=0x1\n", "gpc=0x0\ngpc=0x0\n", "gpc=what\n", "gpc\n", "# empty\n"):

@@ -1,115 +1,137 @@
 # CMP 170HX Preboot Unlock
 
-中文 | [English](README.en.md)
+English | [中文](README.zh.md)
 
-一个 UEFI x64 程序，在系统启动前按配置文件改写 CMP 170HX（GA100，10GB 版）的软件熔丝并写寄存器解锁功能。
+A fork of [lixiangwuxian/cmpunlocker-efi](https://github.com/lixiangwuxian/cmpunlocker-efi). It adds an editable default profile, a Linux step that restores PCIe Gen4 after the driver loads, and an experimental 48GB option.
 
-支持的项目：
+A UEFI x64 application that, before the OS boots, rewrites the software fuses of a CMP 170HX (GA100, 10GB variant) and writes registers to unlock its features, according to a config file.
 
-- SM/TPC 屏蔽配置
-- 核心配置与 NAFLL
-- PCIe 速率（Gen2–Gen4）
-- 显存 10GB → 40GB
-- PCI 设备 ID / 子系统 ID
-- MIG 准备
-- PCIe P2P（多卡直连）
+Supported:
 
-程序跑完配置后用 `LoadImage` / `StartImage` 拉起下一级引导器，自身不驻留。
+- SM/TPC floorsweeping
+- Core configuration and NAFLL
+- PCIe link speed (Gen2–Gen4)
+- VRAM 10GB → 40GB (48GB is experimental and froze under load on the one card tested)
+- PCI device ID / subsystem ID
+- MIG preparation
+- PCIe P2P (multi-GPU peer-to-peer)
 
-## 前置条件
+Once configuration is done, the program starts the next-stage loader via `LoadImage` / `StartImage`. Nothing stays resident.
 
-请先按照这个项目来解锁显卡的dsov熔丝：[170hx-rir-tool](https://github.com/lixiangwuxian/170hx-rir-tool)
+## Prerequisites
 
-## 构建
+First unlock the card's DSOV fuses with [170hx-rir-tool](https://github.com/lixiangwuxian/170hx-rir-tool).
 
-需要 x86_64 Linux、GCC、binutils、GNU-EFI、make、Python 3。
+## Linux and Windows
+
+The unlock itself runs before the OS, so it doesn't depend on which one you boot; `boot.cfg` can point to either loader. `install.py` and `linux/cmp-gen4.sh` are Linux only. For Windows, use the [manual install](#manual-install). This fork has only been tested with Linux and a patched 615.71.09 driver: Windows and the stock NVIDIA drivers are untested, and Windows has no Gen4 restore step yet.
+
+## Build
+
+Requires x86_64 Linux, GCC, binutils, GNU-EFI, make and Python 3.
 
 ```sh
-make -C efi test   # 离线测试，不碰真卡，不需要 GNU-EFI
+make -C efi test   # offline tests; no real GPU, no GNU-EFI needed
 make -C efi all
 ```
 
-GNU-EFI 默认路径是 `/usr/include/efi` 和 `/usr/lib64`，不一样的话自己指定：
+GNU-EFI is expected at `/usr/include/efi` and `/usr/lib64`. Override if your distro differs:
 
 ```sh
 make -C efi all EFI_LIBDIR=/usr/lib EFI_INCLUDE=/usr/include/efi
 ```
 
-产物在 `efi/build/preboot/cmp-preboot.efi`。
+Output: `efi/build/preboot/cmp-preboot.efi`.
 
-## 安装
+## Install
 
-### 用安装脚本
+### Using the installer
 
-在要安装的 Linux 机器上运行。需要 root，系统要以 UEFI 模式启动：
+Run it on the Linux machine you are installing to. It needs root, and the system must be booted in UEFI mode:
 
 ```sh
-sudo python3 install.py --list      # 只读列出显卡和 ECID
-sudo python3 install.py --dry-run   # 走一遍问答，只显示计划，不构建、不挂载、不写入
+sudo python3 install.py --list      # list cards and ECIDs (read-only)
+sudo python3 install.py --dry-run   # go through the questions and show the plan; no build, mount or writes
 sudo python3 install.py
 ```
 
-脚本的流程：
+What it does:
 
-1. 从 BAR0 读出每张卡的 ECID 和当前 TPC 屏蔽，逐卡询问要开哪些功能。TPC 屏蔽用 8×8 矩阵编辑：每行一个 GPC，每列一个 TPC，1 = 屏蔽；方向键移动，空格切换，回车确认。
-2. 按 ECID 每张卡生成一条记录，写成新的 `config.txt`（会整体替换旧文件），然后选择 ESP 和 `boot.cfg` 的处理方式。
-3. 显示完整计划，确认后构建 EFI（也可以用 `--efi` 指定现成的映像），写到 ESP 上，再用 `efibootmgr` 添加启动项：可以设为默认入口，也可以只用于下一次启动（BootNext）。
+1. Reads each card's ECID and current TPC masks from BAR0, then offers the default profile from `default-config.txt` (40GB, 126 SMs, Gen4; edit the file to change it) or asks which features to enable per card. The default masks come from one specific card, and bad units differ per card, so test under load and adjust. TPC masks are edited as an 8×8 matrix: one row per GPC, one column per TPC, 1 = masked; arrow keys move, space toggles, Enter confirms.
+2. Writes one record per card, keyed by ECID, into a new `config.txt` (replacing the old file entirely), then asks for the ESP and how to handle `boot.cfg`.
+3. Shows the full plan. After you confirm, it builds the EFI (or uses an existing image given with `--efi`), writes it to the ESP, and adds a boot entry with `efibootmgr`, either as the default entry or for the next boot only (BootNext).
 
-写入前，原文件和 `efibootmgr -v` 的输出会备份到 `EFI/CMPPREBOOT/backups/`，只保留最近一份。中途失败会还原文件和启动项。脚本不会自动重启。
+Before writing, the existing files and the `efibootmgr -v` output are backed up to `EFI/CMPPREBOOT/backups/`; only the latest backup is kept. If anything fails midway, the files and boot entries are restored. The installer never reboots.
 
-界面语言跟随系统 locale：中文 locale 显示中文，其他显示英文；在 Linux 文本控制台（没有中文字体）里默认英文。可以用 `--lang zh` / `--lang en` 指定。其他参数：`--esp` 指定 ESP，`--efi-include` / `--efi-libdir` 指定 GNU-EFI 路径。
+The interface language follows the system locale: Chinese for Chinese locales, English otherwise, and English on the Linux text console (which has no CJK font). Override with `--lang zh` / `--lang en`. Other options: `--esp` selects the ESP, `--efi-include` / `--efi-libdir` set the GNU-EFI paths.
 
-### 手动安装
+### Keep Gen4 after the driver loads (Linux)
 
-把程序和显卡配置放到 ESP 上，`boot.cfg` 可选：
+The NVIDIA driver can drop the link from Gen4 to Gen3 when it attaches. `linux/cmp-gen4.sh` sets it back using standard PCIe config registers, and the service runs it at every boot. It needs `pciutils`:
+
+```sh
+sudo install -m 755 linux/cmp-gen4.sh /usr/local/sbin/
+sudo install -m 644 linux/cmp-gen4.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now cmp-gen4.service
+journalctl -u cmp-gen4 -b        # shows e.g. "Gen4 x8"
+```
+
+It handles every 10de:2082, or only the cards you name, and keeps the lane count the slot gives (x8 or x16). It makes one attempt; if Gen4 doesn't hold, it goes back to Gen3. Check the result with `lspci -vv` (LnkSta), because `nvidia-smi` can show the wrong generation. After a card reset, run it again.
+
+Tested on one card at x8, with a patched 615.71.09 driver loaded: it restored Gen3 to Gen4. Not tested yet: the service across a cold boot, x16, and the stock NVIDIA driver.
+
+### Manual install
+
+Put the program and the GPU config on the ESP. `boot.cfg` is optional:
 
 ```text
-EFI/CMPPREBOOT/CMPBOOT.EFI   # 即 cmp-preboot.efi，改名
-EFI/CMPPREBOOT/boot.cfg     # 可选，指定下一级引导EFI时才需要
+EFI/CMPPREBOOT/CMPBOOT.EFI   # cmp-preboot.efi, renamed
+EFI/CMPPREBOOT/boot.cfg     # optional, only needed to specify the next-stage EFI loader
 EFI/CMPPREBOOT/config.txt
 ```
 
-然后在固件里加一个启动项指向 `CMPBOOT.EFI`。程序不会改 BootOrder，建议先从启动菜单手动选它试一次。
+Then add a firmware boot entry pointing to `CMPBOOT.EFI`. The program never modifies BootOrder; try it once from the boot menu manually first.
 
 ### boot.cfg
 
-不放这个文件也行：配完显卡后，程序会启动 `BootOrder` 里排在自己后面的那一项，起不来就接着试下一项。
+This file is optional. Without it, after configuring the GPUs the program boots whatever comes after it in `BootOrder`, moving on to the next entry if one fails.
 
-需要指定引导器时再创建 `boot.cfg`，目标文件须位于同一个 ESP：
+Create `boot.cfg` only when you want a specific loader. The target must be on the same ESP:
 
 ```ini
 loader=\EFI\Microsoft\Boot\bootmgfw.efi
 ```
 
-Linux 换成对应的 GRUB / shim / systemd-boot 路径。需要传参可以加 `options=...`。
+For Linux, use the path to your GRUB / shim / systemd-boot. Add `options=...` to pass arguments.
 
 ### config.txt
 
-没有这个文件或者没有匹配的记录时，程序什么都不改，直接启动下一级。
+If this file is missing or no record matches, nothing is changed and the next stage boots directly.
 
-#### 格式
+#### Format
 
-- 每行一个 `键=值`，`=` 两边和行首尾的空格、Tab 会被忽略；以 `#` 开头的行是注释（可以写中文），空行忽略。
-- 支持带 UTF-8 BOM 的文件，文件不超过 32 KB。注释以外的内容只能用 ASCII。
-- 除 `version`、`scope` 外，数值一律写 `0x` 前缀的十六进制。
-- 记录之间用单独一行 `---` 分隔。同一条记录里每个键只能出现一次。
-- 出现未知字段、超出位宽的值、互相冲突的组合时，整个文件作废：所有卡都不改，照常引导下一级，日志里记 `CONFIG ignored`。
+- One `key=value` per line. Spaces and tabs around `=` and at either end of the line are ignored. Lines starting with `#` are comments (any language); blank lines are ignored.
+- Files with a UTF-8 BOM are accepted, 32 KB max. Everything outside comments must be ASCII.
+- Apart from `version` and `scope`, all values are hex with a `0x` prefix.
+- Records are separated by a line containing only `---`. Each key may appear at most once per record.
+- An unknown field, an out-of-range value or a conflicting combination invalidates the whole file: no card is touched, booting continues to the next loader, and `CONFIG ignored` is logged.
 
-每条记录必须有：
+Every record must have:
 
-| 字段 | 说明 |
+| Field | Meaning |
 | --- | --- |
-| `version=1` | 固定写 1。只需要在第一条记录里写，后面的记录可以省略 |
-| `device=0x...` | 要匹配的 PCI Device ID，170HX 是 `0x2082` |
-| `scope=all` 或 `ecid=0x...` | 二选一。`scope=all` 匹配所有该 `device` 的卡，最多一条，读不到 ECID 的卡也会按它配置；`ecid` 只匹配某一张卡（24 位十六进制），最多 16 条，不能重复 |
+| `version=1` | Always 1. Only required in the first record; later records may omit it |
+| `device=0x...` | PCI Device ID to match. The 170HX is `0x2082` |
+| `scope=all` or `ecid=0x...` | One of the two. `scope=all` matches every card with that `device` (at most one such record; also applies to cards whose ECID can't be read); `ecid` matches a single card (24 hex digits), up to 16 records, no duplicates |
 
-单卡记录会继承同 `device` 全局记录里它没写的字段，自己写了的以自己为准。`initialize`、`mig_prepare`、`p2p` 可以在单卡记录里写 `0x0` 关掉全局的设置；`nafll_repair`、`reconfig_force`、`tpc128` 写 `0x0` 等于没写，全局开了的话单卡关不掉。
+A per-card record inherits any field it doesn't set from the global record with the same `device`; fields it does set take precedence. `initialize`, `mig_prepare` and `p2p` can be set to `0x0` in a per-card record to turn off the global setting; for `nafll_repair`, `reconfig_force` and `tpc128`, `0x0` is the same as leaving the field out, so a global setting can't be turned off per card.
 
-匹配时，除了 `device`，卡当前的 ID 等于记录里 `pci_device_id` 或 `dev_id` 的目标值也算匹配，热重启后 ID 已被改过的卡照样能对上。
+Besides `device`, a card also matches if its current ID equals the record's `pci_device_id` or `dev_id` target, so a card whose ID was already changed still matches after a warm reboot.
 
-#### 获取 ECID
+#### Getting the ECID
 
-先放一条只匹配、不做任何修改的记录：
+Start with a record that matches but changes nothing:
 
 ```ini
 version=1
@@ -117,93 +139,101 @@ scope=all
 device=0x2082
 ```
 
-启动一次，打开 `EFI/CMPPREBOOT/probe.log`，每张卡会有一行 `GPU 0000:01:00.0 id=10de:2082`，后面跟着 `ECID 0x...`，按 PCI 地址就能分清是哪张。
+Boot once and open `EFI/CMPPREBOOT/probe.log`. Each card gets a line like `GPU 0000:01:00.0 id=10de:2082` followed by `ECID 0x...`; use the PCI address to tell them apart.
 
-#### 字段说明
+#### Field reference
 
-**显存**
+**VRAM**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `initialize` | `0x0` / `0x1` | `0x1` 执行启动前初始化，把显存从 10GB 配成 40GB。同时会在熔丝写完后重新初始化拓扑（GPC/TPC 环、NAFLL） |
+| `initialize` | `0x0` / `0x1` | `0x1` runs the preboot initialization that configures VRAM from 10GB to 40GB. It also re-initializes the topology (GPC/TPC ring, NAFLL) after the fuses are written |
+
+| `vram48` | `0x0` / `0x1` | **Experimental, off by default, froze under load on the one card tested.** `0x1` enables all 12 memory partitions and sets 48GB instead of 40GB. Needs `initialize=0x1` and a per-card (`ecid`) record with `device=0x2082`; can't be combined with `mig_prepare`, `tpc_clear*` or `tpc128` |
+
+`vram48` loads volatile SW-IFF records for the four FBP/FBPA/FBIO/ROP_L2 disable masks (and `gpc`/`tpc*`, if set), resets the card so that they apply before its own start-up, checks that all 12 partitions came up, and only then sets 48GB. No fuse is burned, and a power-off clears it. If a step fails, the factory records are restored and the card is reset, so it boots as a stock card.
+
+It turns on partitions that the factory disabled and usually marked defective. Some cards run them, many don't, and coming up is not proof that they are good: test memory and cores **under load at the same time** before relying on it.
+
+Results on one CMP 170HX 10GB: this program brought it up at 48GB, 126 SMs and Gen4 x8, and a light 48GB memory test found no errors. Every combined core and memory load then froze the card, usually within seconds (Xid 175, "GPU memory subsystem timeout"), with 74 or 126 SMs and with the core held at 600 MHz. The same load passed short runs at 40GB. Enabling only one of the two extra partitions (44GB) hung the card's own start-up.
 
 **SM / TPC**
 
-GA100 有 8 个 GPC，每个 GPC 8 个 TPC，每个 TPC 2 个 SM，满配 128 SM。
+GA100 has 8 GPCs with 8 TPCs each and 2 SMs per TPC, 128 SMs in total.
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `gpc` | `0x00`–`0xff` | GPC 屏蔽位图，bit n = 1 表示屏蔽 GPC n |
-| `tpc0`–`tpc7` | `0x00`–`0xff` | 对应 GPC 的 TPC 屏蔽位图，bit n = 1 表示屏蔽该 GPC 的第 n 个 TPC。直接写入最终值。未屏蔽的 GPC 不能写 `0xff` |
-| `tpc_clear` | 32 位 | 相对清除：在卡当前的 TPC 屏蔽上清掉指定位。字节 0–3 分别对应 GPC0–GPC3 |
-| `tpc_clear2` | 32 位 | 同上，字节 0–3 对应 GPC4–GPC7 |
-| `reconfig_force` | `0x0` / `0x1` | 清除后再重新触发一次 TPC 状态锁存。必须和 `tpc_clear` / `tpc_clear2` 一起用 |
-| `tpc128` | `0x0` / `0x1` | 重新触发 GPC4、GPC5 的 TPC 状态锁存，用于尝试跑满 128 SM |
+| `gpc` | `0x00`–`0xff` | GPC disable bitmap; bit n = 1 disables GPC n |
+| `tpc0`–`tpc7` | `0x00`–`0xff` | TPC disable bitmap of that GPC; bit n = 1 disables TPC n. Written as the final value. An enabled GPC can't be `0xff` |
+| `tpc_clear` | 32-bit | Relative clear: clears the given bits from the card's current TPC masks. Bytes 0–3 map to GPC0–GPC3 |
+| `tpc_clear2` | 32-bit | Same, bytes 0–3 map to GPC4–GPC7 |
+| `reconfig_force` | `0x0` / `0x1` | Re-strobes the TPC status latch after clearing. Requires `tpc_clear` / `tpc_clear2` |
+| `tpc128` | `0x0` / `0x1` | Re-strobes the TPC status latch of GPC4 and GPC5, to try for all 128 SMs |
 
-`tpc_clear` 例子：`tpc_clear=0x00002000` 表示清掉 GPC1 的 bit 5（字节 1 = `0x20`）。被屏蔽的 GPC 不能清。
+`tpc_clear` example: `tpc_clear=0x00002000` clears bit 5 of GPC1 (byte 1 = `0x20`). Bits can't be cleared on a disabled GPC.
 
-`gpc`/`tpc0`–`tpc7` 和 `tpc_clear`/`tpc_clear2` 不能同时出现，继承来的也算；同时出现时会在运行时报错跳过这张卡。
+`gpc`/`tpc0`–`tpc7` can't be combined with `tpc_clear`/`tpc_clear2`, inherited fields included; if they are, that card fails at runtime and is skipped.
 
-**核心与时钟**
+**Core and clocks**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `nafll_repair` | `0x0` / `0x1` | 检查每个启用 GPC 的 NAFLL，发现没锁定的就从一个正常的 GPC 复制配置并重新锁定。开了 `initialize` 时拓扑初始化里已经包含这一步 |
-| `iddq` | 32 位 | 直接覆盖 IDDQ 熔丝原值 |
-| `speedo` | 32 位 | 直接覆盖 Speedo 熔丝原值（同时写两个 speedo 寄存器） |
+| `nafll_repair` | `0x0` / `0x1` | Checks the NAFLL of each enabled GPC; any that isn't locked gets the configuration copied from a healthy GPC and is relocked. Already included in the topology initialization when `initialize` is on |
+| `iddq` | 32-bit | Overrides the raw IDDQ fuse value |
+| `speedo` | 32-bit | Overrides the raw Speedo fuse value (written to both speedo registers) |
 
-`iddq`、`speedo` 影响驱动对芯片体质的判断，不清楚原值含义就别动。
+`iddq` and `speedo` affect how the driver judges the chip's silicon quality. Leave them alone unless you know what the raw values mean.
 
 **PCIe**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `pcie` | `0x2` / `0x3` / `0x4` | 目标链路速率 Gen2/Gen3/Gen4。会自动放开 Gen3 熔丝限制并重新训练链路。要求能在 UEFI 里找到唯一的上游桥 |
-| `gen3` | `0x0` / `0x1` | 底层字段，`0x1` 禁用 Gen3（同时写 Gen3 禁用和启动时 Gen3 禁用两个熔丝） |
-| `gen4` | `0x0` / `0x1` | 底层字段，`0x1` 禁用 Gen4 |
-| `gen3_disable` | `0x0` / `0x1` | 只写 Gen3 禁用熔丝 |
-| `gen3_boot_disable` | `0x0` / `0x1` | 只写启动时 Gen3 禁用熔丝 |
+| `pcie` | `0x2` / `0x3` / `0x4` | Target link speed Gen2/Gen3/Gen4. Lifts the Gen3 fuse restriction automatically and retrains the link. Requires a single upstream bridge visible in UEFI |
+| `gen3` | `0x0` / `0x1` | Low-level; `0x1` disables Gen3 (writes both the Gen3 disable and boot-time Gen3 disable fuses) |
+| `gen4` | `0x0` / `0x1` | Low-level; `0x1` disables Gen4 |
+| `gen3_disable` | `0x0` / `0x1` | Writes only the Gen3 disable fuse |
+| `gen3_boot_disable` | `0x0` / `0x1` | Writes only the boot-time Gen3 disable fuse |
 
-一般只用 `pcie`。冲突规则：`gen3_disable`/`gen3_boot_disable` 不能和 `pcie` 或 `gen3` 一起用；`pcie` 不能配 `gen3=0x1`；`pcie=0x4` 不能配 `gen4=0x1`。
+Normally you only need `pcie`. Conflicts: `gen3_disable`/`gen3_boot_disable` can't be used with `pcie` or `gen3`; `pcie` can't be combined with `gen3=0x1`; `pcie=0x4` can't be combined with `gen4=0x1`.
 
-**PCI 身份**
+**PCI identity**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `dev_id` | `0x0001`–`0xffff` | 改熔丝层的 Device ID |
-| `pci_device_id` | `0x0001`–`0xffff` | 改系统看到的 PCI Device ID，写完会读回 PCI 配置空间确认 |
-| `subsystem_id` | `0x0001`–`0xffff` | 改子系统 ID，子系统厂商固定为 `10de` |
+| `dev_id` | `0x0001`–`0xffff` | Changes the fuse-level Device ID |
+| `pci_device_id` | `0x0001`–`0xffff` | Changes the PCI Device ID seen by the OS; verified by reading back PCI config space |
+| `subsystem_id` | `0x0001`–`0xffff` | Changes the subsystem ID; subsystem vendor is fixed at `10de` |
 
 **MIG**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `mig_prepare` | `0x0` / `0x1` | 打开 MIG 能力。会保留硬件本身的坏 TPC 屏蔽，不会强行打开；开了 `initialize` 时拓扑初始化也会按这个约束走 |
+| `mig_prepare` | `0x0` / `0x1` | Enables the MIG capability. Keeps the hardware's own defective-TPC masks and won't force them open; with `initialize` on, the topology initialization follows the same constraint |
 
 **PCIe P2P**
 
-| 字段 | 取值 | 说明 |
+| Field | Values | Meaning |
 | --- | --- | --- |
-| `p2p` | `0x0` / `0x1` | `0x1` 清除易失性 P2P 安全熔丝并通过 Booter 开放 `P2P_PLM` 写权限；单卡可写 `0x0` 覆盖全局 |
+| `p2p` | `0x0` / `0x1` | `0x1` clears the volatile P2P security fuse and opens `P2P_PLM` write permissions via Booter; a per-card record can set `0x0` to override a global setting |
 
-#### 执行顺序
+#### Execution order
 
-每张卡按下面的顺序执行，没配置的步骤跳过：
+Each card goes through these steps in order; unconfigured steps are skipped:
 
-1. 显存初始化（`initialize`）
-2. 熔丝写入（`gpc`、`tpc*`、`gen*`、`dev_id`、`iddq`、`speedo`、`p2p`）
-3. 相对 TPC 操作（`tpc_clear*`、`reconfig_force`、`tpc128`）
-4. P2P 权限开放（`p2p=0x1`）
-5. 拓扑初始化（`initialize`）或单独的 NAFLL 修复（`nafll_repair`）
-6. PCIe 训练（`pcie`）
-7. PCI Device ID、子系统 ID
-8. MIG 准备
+1. VRAM initialization (`initialize`)
+2. Fuse writes (`gpc`, `tpc*`, `gen*`, `dev_id`, `iddq`, `speedo`, `p2p`)
+3. Relative TPC actions (`tpc_clear*`, `reconfig_force`, `tpc128`)
+4. P2P permission enablement (`p2p=0x1`)
+5. Topology initialization (`initialize`) or standalone NAFLL repair (`nafll_repair`)
+6. PCIe training (`pcie`)
+7. PCI Device ID, subsystem ID
+8. MIG preparation
 
-启用软件熔丝 CP 选择时，没改的项目会把当前值同步过去，保持不变。熔丝写入每一步都会读回校验，失败就回滚本次已写入的熔丝寄存器。
+When the software-fuse CP select is enabled, the current values of untouched items are copied over so they stay the same. Every fuse write is read back; on failure, the fuse registers written so far are rolled back.
 
-#### 示例
+#### Examples
 
-所有 170HX 开 40GB：
+40GB on every 170HX:
 
 ```ini
 version=1
@@ -212,7 +242,26 @@ device=0x2082
 initialize=0x1
 ```
 
-所有卡开 40GB 并升到 PCIe Gen4：
+The default profile (40GB, 126 SMs, Gen4) on one card. The TPC masks fit the card they came from, so check yours:
+
+```ini
+version=1
+ecid=0x000000000000000000000001
+device=0x2082
+initialize=0x1
+gpc=0x0
+tpc0=0x0
+tpc1=0x0
+tpc2=0x0
+tpc3=0x0
+tpc4=0x0
+tpc5=0x10
+tpc6=0x0
+tpc7=0x0
+pcie=0x4
+```
+
+40GB plus PCIe Gen4 on every card:
 
 ```ini
 version=1
@@ -222,30 +271,30 @@ initialize=0x1
 pcie=0x4
 ```
 
-全局 40GB + Gen4，再给两张卡分别解 TPC（ECID 是示例值，换成 `probe.log` 里的）：
+Global 40GB + Gen4, plus TPC unlocks on two specific cards (example ECIDs; use the ones from `probe.log`):
 
 ```ini
-# 全局
+# global
 version=1
 scope=all
 device=0x2082
 initialize=0x1
 pcie=0x4
 ---
-# 卡 A：直接给出 GPC1 的 TPC 屏蔽
+# card A: set GPC1's TPC mask directly
 ecid=0x000000000000000000000001
 device=0x2082
 tpc1=0x20
 nafll_repair=0x1
 ---
-# 卡 B：在现有屏蔽上清掉 GPC4 的 bit 0 和 bit 1，并重新锁存
+# card B: clear bits 0 and 1 of GPC4 from the current mask, then re-strobe
 ecid=0x000000000000000000000002
 device=0x2082
 tpc_clear2=0x00000003
 reconfig_force=0x1
 ```
 
-单卡开 MIG，同时关掉全局的 40GB 初始化：
+MIG on one card, with the global 40GB initialization turned off for it:
 
 ```ini
 version=1
@@ -259,7 +308,7 @@ initialize=0x0
 mig_prepare=0x1
 ```
 
-改 PCI ID 和子系统 ID（值只是示例）：
+Change the PCI ID and subsystem ID (values are examples only):
 
 ```ini
 version=1
@@ -269,17 +318,17 @@ pci_device_id=0x20f1
 subsystem_id=0x145f
 ```
 
-## 注意
+## Caveats
 
-- 驱动加载时可能会重置部分状态，PCIe Gen4 能不能上也看主板和链路。
-- 某张卡配置失败只会记日志并跳过，不影响后续启动。
+- The driver may reset some state on load, and whether PCIe Gen4 comes up depends on the board and link. See [Keep Gen4 after the driver loads](#keep-gen4-after-the-driver-loads-linux).
+- If configuring a card fails, it is logged and skipped; booting continues.
 
-## 致谢
+## Acknowledgements
 
-- ChatGPT：提供了本项目的大部分实现。
-- mrpandagod（Discord）：协助完成 SM 核心解锁流程。
-- [cmpunlocker](https://github.com/amoghmunikote/cmpunlocker)：在 CMP 170HX 解锁上的前期探索。
+- ChatGPT, for most of the implementation.
+- mrpandagod (Discord), for help with unlocking the SM cores.
+- [cmpunlocker](https://github.com/amoghmunikote/cmpunlocker), for the earlier exploration of CMP 170HX unlocking.
 
-## 商标声明
+## Trademarks
 
-NVIDIA、CMP 是 NVIDIA Corporation 的商标；OpenAI、ChatGPT 及 OpenAI 标志是 OpenAI 的商标。本项目与这些公司无关，也未获得其认可或赞助。启动界面中出现的 OpenAI 标志仅用于标明实现来源。
+NVIDIA and CMP are trademarks of NVIDIA Corporation. OpenAI, ChatGPT and the OpenAI logo are trademarks of OpenAI. This project is not affiliated with, endorsed or sponsored by either company. The OpenAI logo on the boot screen is only used to credit where the implementation came from.

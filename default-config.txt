@@ -1,11 +1,12 @@
 # Default profile offered by install.py. Edit it to change what "default" means.
 # The installer adds each card's own ECID; don't put one here.
 #
-# 48GB + 126 SMs + PCIe Gen4. These masks come from ONE CMP 170HX 10GB, where GPC5
+# 40GB + 126 SMs + PCIe Gen4. These masks come from ONE CMP 170HX 10GB, where GPC5
 # TPC4 gives wrong results. The bad units differ from card to card: on yours this can
 # enable a broken one or leave a good one off. Test under load, then adjust tpc0-tpc7.
+#
+# 48GB is possible with vram48=0x1, but it froze under load on that same card.
 initialize=0x1
-vram48=0x1
 gpc=0x0
 tpc0=0x0
 tpc1=0x0

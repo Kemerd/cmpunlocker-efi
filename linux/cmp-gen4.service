@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore PCIe Gen4 on the CMP 170HX after the NVIDIA driver loads
+After=systemd-modules-load.service systemd-udev-settle.service nvidia-persistenced.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cmp-gen4.sh --wait 60
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
