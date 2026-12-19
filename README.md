@@ -24,7 +24,7 @@ First unlock the card's DSOV fuses with [170hx-rir-tool](https://github.com/lixi
 
 ## Linux and Windows
 
-The unlock itself runs before the OS, so it doesn't depend on which one you boot; `boot.cfg` can point to either loader. `install.py` and `linux/cmp-gen4.sh` are Linux only. For Windows, use the [manual install](#manual-install). This fork has only been tested with Linux and a patched 615.71.09 driver: Windows and the stock NVIDIA drivers are untested, and Windows has no Gen4 restore step yet.
+The unlock itself runs before the OS, so it doesn't depend on which one you boot; `boot.cfg` can point to either loader. `install.py` and `linux/cmp-gen4.sh` are Linux only. For Windows, see [Windows install](#windows-install-experimental). This fork has only been tested with Linux and a patched 615.71.09 driver: Windows and the stock NVIDIA drivers are untested, and Windows has no Gen4 restore step yet.
 
 ## Build
 
@@ -80,6 +80,22 @@ journalctl -u cmp-gen4 -b        # shows e.g. "Gen4 x8"
 It handles every 10de:2082, or only the cards you name, and keeps the lane count the slot gives (x8 or x16). It makes one attempt; if Gen4 doesn't hold, it goes back to Gen3. Check the result with `lspci -vv` (LnkSta), because `nvidia-smi` can show the wrong generation. After a card reset, run it again.
 
 Tested on one card at x8, with a patched 615.71.09 driver loaded: it restored Gen3 to Gen4. Not tested yet: the service across a cold boot, x16, and the stock NVIDIA driver.
+
+### Windows install (experimental)
+
+**Not yet run on a real Windows PC.** The `windows` folder has:
+
+- `config.txt`: 40GB and Gen4 on every 170HX, with the 126 SM masks included but commented out
+- `boot.cfg`: starts Windows after the unlock
+- `install.ps1`: copies both and the EFI program to the EFI partition and adds a boot entry
+
+Build `cmp-preboot.efi` on Linux (WSL should work too) and turn Secure Boot off. If you use BitLocker, have your recovery key ready. Then, in PowerShell opened as administrator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 -Efi .\efi\build\preboot\cmp-preboot.efi
+```
+
+This unlocks on the next boot only. Add `-Always` once it works, or use `-Uninstall` to remove it. The card also needs a Windows driver that accepts it, and the driver may drop the link to Gen3; there is no Windows fix for that yet.
 
 ### Manual install
 

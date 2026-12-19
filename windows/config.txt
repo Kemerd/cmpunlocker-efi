@@ -1,0 +1,23 @@
+# CMP 170HX 10GB on Windows: 40GB + PCIe Gen4 on every card in the PC.
+# This leaves each card's SMs as they are, so it is the safe starting point.
+version=1
+scope=all
+device=0x2082
+initialize=0x1
+pcie=0x4
+
+# More SMs: bad units differ from card to card, so this is per card. Boot once, take the
+# card's ECID from \EFI\CMPPREBOOT\probe.log, remove the # from the lines below and put it
+# in. These masks give 126 SMs on ONE card where GPC5 TPC4 is bad; test yours under load.
+#---
+#ecid=0x000000000000000000000001
+#device=0x2082
+#gpc=0x0
+#tpc0=0x0
+#tpc1=0x0
+#tpc2=0x0
+#tpc3=0x0
+#tpc4=0x0
+#tpc5=0x10
+#tpc6=0x0
+#tpc7=0x0
