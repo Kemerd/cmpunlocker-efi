@@ -60,6 +60,7 @@ struct fake_gpu {
     unsigned int permission_writes, ignore_permission, corrupt_permission, permission_read_fail;
     uint64_t dma_address;
     uint16_t device;
+    uint32_t range;
     unsigned int reads, writes, allocations, flushes, releases, starts;
     unsigned int stalls, traces, protocol_error, next_step;
     unsigned int dma_reads;
@@ -118,6 +119,7 @@ static void initialize(struct fake_gpu *gpu, uint16_t device)
     *gpu = (struct fake_gpu){0};
     memset(gpu->guarded, 0xa5, sizeof(gpu->guarded));
     gpu->device = device;
+    gpu->range = device == 0x2082 ? 0x288 : 0x208;
     gpu->recipe = steps;
     gpu->recipe_count = COUNT(steps);
     gpu->dma_address = UINT64_C(0x123456789000);
@@ -153,7 +155,8 @@ static void expected_arena(struct fake_gpu *gpu, unsigned int step)
     };
     uint8_t *data = gpu->expected;
     uint8_t *meta = data + META;
-    uint64_t fb = (gpu->device == 0x2082 ? UINT64_C(10) : UINT64_C(8)) << 30;
+    uint64_t fb = (gpu->range == 0x308 ? UINT64_C(12) :
+                   gpu->device == 0x2082 ? UINT64_C(10) : UINT64_C(8)) << 30;
     size_t i;
     memset(data, 0, CMP_BOOTER_ARENA_SIZE);
     put64(meta, 0x00, UINT64_C(0xdc3aae21371a60b3));
@@ -250,6 +253,10 @@ static int fake_read(void *context, uint32_t offset, uint32_t *value)
     struct fake_gpu *gpu = context;
     size_t i;
     ++gpu->reads;
+    if (offset == 0x100ce0) {
+        *value = gpu->range;
+        return 0;
+    }
     if (offset == SEC2 + 0x118) {
         ++gpu->dma_reads;
         expect(gpu, gpu->live && !gpu->running && gpu->dma_owned);
@@ -446,10 +453,11 @@ static int run(struct fake_gpu *gpu)
 static int success_cases(void)
 {
     static struct fake_gpu gpu;
-    static const uint16_t devices[] = {0x2082, 0x20c2};
+    static const uint16_t devices[] = {0x2082, 0x20c2, 0x2082};
     size_t i, j;
     for (i = 0; i < COUNT(devices); ++i) {
         initialize(&gpu, devices[i]);
+        if (i == 2) gpu.range = 0x308; /* all 12 partitions */
         if (i) gpu.dma_address = UINT64_C(0x1234ffff0000);
         gpu.extended_start = (int)i;
         gpu.irq_active = (int)i;

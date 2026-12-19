@@ -174,7 +174,12 @@ static void prepare_arena(struct boot_context *ctx, uint16_t device)
     uint8_t *meta = data + META_OFFSET;
     uint64_t address = ctx->arena.address;
     uint64_t framebuffer = (device == 0x2082 ? UINT64_C(10) : UINT64_C(8)) << 30;
+    uint32_t range;
     size_t i;
+    /* With all 12 partitions enabled a 10 GB card starts with a 12 GiB range. */
+    if (device == 0x2082 && read_reg(ctx, 0x00100ce0u, &range) == CMP_BOOTER_OK &&
+        range == 0x308u)
+        framebuffer = UINT64_C(12) << 30;
     for (i = 0; i < CMP_BOOTER_ARENA_SIZE; i++) data[i] = 0;
     put64(data, RADIX_OFFSET, address + RADIX_OFFSET + 0x1000);
     put64(data, RADIX_OFFSET + 0x1000, address + RADIX_OFFSET + 0x2000);

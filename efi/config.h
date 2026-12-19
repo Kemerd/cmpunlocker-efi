@@ -36,6 +36,7 @@ _Static_assert(CMP_FIELD_COUNT <= 32, "config present mask capacity");
 
 #define CMP_CONFIG_INITIALIZE (1u << 0)
 #define CMP_CONFIG_MIG_PREPARE (1u << 1)
+#define CMP_CONFIG_VRAM48 (1u << 2)
 
 typedef struct {
     uint32_t ecid_high;
@@ -48,6 +49,7 @@ typedef struct {
     uint32_t pcie_generation;
     uint32_t initialize;
     uint32_t mig_prepare;
+    uint32_t vram48;
     uint32_t nafll_repair;
     uint32_t tpc_clear;
     uint32_t tpc_clear2;

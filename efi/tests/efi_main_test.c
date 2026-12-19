@@ -5,6 +5,14 @@
 #include <string.h>
 #include "../boot_config.h"
 #include "../main.c"
+static int arm_result, verify_result, reset_result;
+static UINTN iff_arms, iff_verifies, iff_disarms, resets, topology_calls, topology_result;
+int cmp_iff_arm(const cmp_config *config, const cmp_gpu_io *io)
+{ (void)io; assert(config->vram48 && !resets); ++iff_arms; return arm_result; }
+int cmp_iff_verify(const cmp_config *config, const cmp_gpu_io *io)
+{ (void)io; assert(config->vram48 && resets == 1); ++iff_verifies; return verify_result; }
+int cmp_iff_disarm(const cmp_gpu_io *io) { (void)io; ++iff_disarms; return 0; }
+int cmp_reset_gpu(const cmp_recovery_io *io) { (void)io; return ++resets == 1 ? reset_result : 0; }
 
 #define CARD_ONE "version=1\necid=0x000000000000000000000001\ndevice=0x2082\n"
 #define CARD_TWO "version=1\necid=0x000000000000000000000002\ndevice=0x2082\n"
@@ -258,18 +266,20 @@ int cmp_booter_enable_p2p(const cmp_gpu_io *io, uint16_t device)
 int cmp_apply_fuses(const cmp_config *config, const cmp_io *io)
 {
     assert(!(config->present & ~CMP_PREBOOT_FIELDS));
+    assert(!config->vram48 || !(config->present & 0x1ffu));
     ++gpu(io->context)->fuse_calls;
     return gpu(io->context)->fuse_result;
 }
 int cmp_initialize_memory(const cmp_config *config, const cmp_gpu_io *io)
 {
     struct mock_gpu *card = io->mmio.context;
-    assert(config->initialize && card->initialized == 1);
+    assert(config->initialize && card->initialized == (config->vram48 ? 2 : 1));
+    assert(!config->vram48 || iff_verifies == 1);
     ++card->memories;
     return card->memory_result;
 }
 int cmp_initialize_topology(const cmp_config *config, const cmp_gpu_io *io)
-{ (void)config; (void)io; return CMP_INITIALIZE_OK; }
+{ (void)config; (void)io; ++topology_calls; return topology_result ? CMP_INITIALIZE_TIMEOUT : CMP_INITIALIZE_OK; }
 int cmp_prepare_capabilities(const cmp_config *config, const cmp_io *io)
 {
     struct mock_gpu *card = io->context;
@@ -552,5 +562,23 @@ int main(void)
     handed_off(2, 1, EFI_DEVICE_ERROR);
     assert(gpus[0].p2p_calls == 1 && !gpus[0].restores);
     assert(gpus[1].p2p_calls == 1 && gpus[1].restores == 1);
+
+    /* vram48: success, then a failure at each stage puts the factory records back. */
+    for (int stage = 0; stage < 6; ++stage) {
+        reset(1);
+        iff_arms = iff_verifies = iff_disarms = resets = topology_calls = 0;
+        arm_result = stage == 1 ? CMP_IFF_VERIFY_FAILED : 0;
+        reset_result = stage == 2 ? CMP_RECOVERY_TIMEOUT : 0;
+        verify_result = stage == 3 ? CMP_IFF_VERIFY_FAILED : 0;
+        gpus[0].memory_result = stage == 4 ? CMP_INITIALIZE_VERIFY_FAILED : 0;
+        topology_result = stage == 5;
+        config_text = CARD_ONE "initialize=0x1\nvram48=0x1\ngpc=0x0\ntpc5=0x10\n";
+        assert(boot() == EFI_SUCCESS);
+        handed_off(1, stage ? 1 : 0, stage ? EFI_DEVICE_ERROR : EFI_SUCCESS);
+        assert(iff_arms == 1 && iff_disarms == (stage ? 1 : 0));
+        assert(resets == (stage == 0 || stage == 1 ? 1 : 2));
+        assert(gpus[0].memories == (stage == 0 || stage >= 4 ? 1 : 0));
+        assert(topology_calls == (stage == 0 || stage == 5 ? 1 : 0));
+    }
     return 0;
 }

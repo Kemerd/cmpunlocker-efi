@@ -236,6 +236,34 @@ static int initialize_topology(const cmp_config *config, const cmp_gpu_io *io)
     return CMP_INITIALIZE_OK;
 }
 
+/* The masks were replayed before the card's own start-up, which enumerated the ring
+ * with them. Only check the result and re-strobe a stale TPC status latch. */
+static int settle_topology(const cmp_config *config, const cmp_gpu_io *io)
+{
+    uint32_t disabled, opt, status;
+    unsigned g;
+    TRY(read_register(io, 0x00820350U, &disabled));
+    if ((disabled & ~0xffU) || disabled == 0xffU ||
+        ((config->present & (1U << CMP_FIELD_GPC)) &&
+         disabled != config->values[CMP_FIELD_GPC]))
+        return CMP_INITIALIZE_VERIFY_FAILED;
+    for (g = 0; g < 8; ++g) {
+        if (disabled & (1U << g))
+            continue;
+        TRY(read_register(io, 0x00820760U + g * 4U, &opt));
+        if (opt >= 0xffU || ((config->present & (1U << (CMP_FIELD_TPC0 + g))) &&
+                             opt != config->values[CMP_FIELD_TPC0 + g]))
+            return CMP_INITIALIZE_VERIFY_FAILED;
+        TRY(read_register(io, 0x00820c38U + g * 4U, &status));
+        if ((status & 0xffU) == opt)
+            continue;
+        TRY(write_register(io, 0x00820a40U + g * 4U, 0xffU));
+        TRY(poll_register(io, 0x00820c38U + g * 4U, 0xffU, opt, 1000, 100));
+    }
+    TRY(repair_nafll(io, disabled));
+    return speed_select(io);
+}
+
 int cmp_initialize_memory(const cmp_config *config, const cmp_gpu_io *io)
 {
     uint32_t cfg1, lmr, disabled;
@@ -253,6 +281,13 @@ int cmp_initialize_memory(const cmp_config *config, const cmp_gpu_io *io)
     TRY(read_register(io, 0x00820368U, &disabled));
     if ((disabled & ~0xffffffU) || disabled == 0xffffffU)
         return CMP_INITIALIZE_VERIFY_FAILED;
+    if (config->vram48) {
+        uint32_t fbp;
+        TRY(read_register(io, 0x00820364U, &fbp));
+        if (disabled || fbp)
+            return CMP_INITIALIZE_VERIFY_FAILED;
+        lmr = 0x30aU;
+    }
     TRY(speed_select(io));
     TRY(write_checked(io, 0x009a0204U, cfg1, 0xffffffffU));
     for (station = 0; station < 24; ++station) {
@@ -276,7 +311,9 @@ int cmp_initialize_topology(const cmp_config *config, const cmp_gpu_io *io)
         return CMP_INITIALIZE_UNSUPPORTED;
     if (!io || !io->mmio.read || !io->mmio.write || !io->stall_us)
         return CMP_INITIALIZE_IO_ERROR;
-    if (config->present & 0x1ffU)
+    if (config->vram48)
+        TRY(settle_topology(config, io));
+    else if (config->present & 0x1ffU)
         TRY(initialize_topology(config, io));
     else if (config->nafll_repair)
         TRY(cmp_repair_nafll(config, io));

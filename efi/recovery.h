@@ -21,5 +21,8 @@ enum cmp_recovery_result {
 };
 
 int cmp_recover_gpu(const cmp_recovery_io *io);
+/* Function-level reset of a healthy GPU that keeps EN_SW_OVERRIDE as it is, so an
+ * armed SW-IFF overlay is replayed. */
+int cmp_reset_gpu(const cmp_recovery_io *io);
 
 #endif

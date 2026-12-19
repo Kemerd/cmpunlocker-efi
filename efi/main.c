@@ -8,6 +8,7 @@
 #include "booter.h"
 #include "dma.h"
 #include "initialize.h"
+#include "iff.h"
 #include "handoff.h"
 #include "ui.h"
 
@@ -256,6 +257,29 @@ static void boot_trace(void *context, uint32_t offset, uint32_t expected,
              (UINTN)expected, (UINTN)actual);
 }
 
+static int reset_and_prepare(const cmp_recovery_io *recovery, const cmp_gpu_io *gpu_io,
+                             UINT16 device)
+{
+    int result = cmp_reset_gpu(recovery);
+    log_line(L"VRAM48 RESET-RESULT %d\r\n", result);
+    if (result != CMP_RECOVERY_OK) return result;
+    if (!device) return 0;
+    /* The reset closes the permissions again. */
+    result = cmp_booter_prepare(gpu_io, device);
+    log_line(L"VRAM48 BOOTER-RESULT %d\r\n", result);
+    return result;
+}
+
+/* Puts the card back on its factory records, so the OS gets a stock card. */
+static void vram48_undo(EFI_PCI_IO *pci, const cmp_recovery_io *recovery,
+                        const cmp_gpu_io *gpu_io, BOOLEAN *restore_pci_attributes)
+{
+    int disarm = cmp_iff_disarm(gpu_io);
+    int reset = reset_and_prepare(recovery, gpu_io, 0);
+    log_line(L"VRAM48 UNDO disarm=%d reset=%d\r\n", disarm, reset);
+    if (disarm != CMP_IFF_OK || reset != 0) disable_gpu(pci, restore_pci_attributes);
+}
+
 static EFI_STATUS apply_config(EFI_PCI_IO *pci, UINT16 device, UINT32 high, UINT64 low,
                                BOOLEAN *restore_pci_attributes)
 {
@@ -318,15 +342,43 @@ static EFI_STATUS apply_config(EFI_PCI_IO *pci, UINT16 device, UINT32 high, UINT
             return EFI_DEVICE_ERROR;
         }
     }
+    if (requested.vram48) {
+        cmp_recovery_io recovery = { io, recovery_pci_read, recovery_pci_write, recovery_stall };
+        result = cmp_iff_arm(&requested, &gpu_io);
+        log_line(L"VRAM48 ARM-RESULT %d\r\n", result);
+        if (result != CMP_IFF_OK) {
+            vram48_undo(pci, &recovery, &gpu_io, restore_pci_attributes);
+            return EFI_DEVICE_ERROR;
+        }
+        result = reset_and_prepare(&recovery, &gpu_io, requested.device);
+        if (result == 0) {
+            result = cmp_iff_verify(&requested, &gpu_io);
+            log_line(L"VRAM48 VERIFY-RESULT %d\r\n", result);
+        }
+        if (result != 0) {
+            if (result == CMP_BOOTER_UNSAFE)
+                disable_gpu(pci, restore_pci_attributes);
+            else
+                vram48_undo(pci, &recovery, &gpu_io, restore_pci_attributes);
+            return EFI_DEVICE_ERROR;
+        }
+    }
     if (requested.initialize) {
         result = cmp_initialize_memory(&requested, &gpu_io);
         log_line(L"MEMORY-INITIALIZE-RESULT %d\r\n", result);
         if (result != CMP_INITIALIZE_OK) {
+            if (requested.vram48) {
+                cmp_recovery_io recovery = { io, recovery_pci_read, recovery_pci_write, recovery_stall };
+                vram48_undo(pci, &recovery, &gpu_io, restore_pci_attributes);
+            }
             return EFI_DEVICE_ERROR;
         }
     }
     if (!(requested.tpc_clear || requested.tpc_clear2)) {
-        result = cmp_apply_fuses(&requested, &io);
+        cmp_config late = requested;
+        /* With vram48 the core masks are already live from the overlay. */
+        if (late.vram48) late.present &= ~0x1ffu;
+        result = cmp_apply_fuses(&late, &io);
         log_line(L"FUSE-RESULT %d\r\n", result);
         if (result == CMP_FUSES_ROLLBACK_FAILED)
             disable_gpu(pci, restore_pci_attributes);
@@ -352,6 +404,11 @@ static EFI_STATUS apply_config(EFI_PCI_IO *pci, UINT16 device, UINT32 high, UINT
         result = cmp_initialize_topology(&requested, &gpu_io);
         log_line(L"TOPOLOGY-INITIALIZE-RESULT %d\r\n", result);
         if (result != CMP_INITIALIZE_OK) {
+            if (requested.vram48) {
+                cmp_recovery_io recovery = { io, recovery_pci_read, recovery_pci_write, recovery_stall };
+                vram48_undo(pci, &recovery, &gpu_io, restore_pci_attributes);
+                return EFI_DEVICE_ERROR;
+            }
             outcome = EFI_DEVICE_ERROR;
         }
     } else if (requested.nafll_repair) {

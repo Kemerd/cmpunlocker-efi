@@ -17,6 +17,7 @@ struct write_event {
 };
 
 struct fake_gpu {
+    unsigned int keep_enable;
     uint8_t pci[256];
     uint8_t before[256];
     uint32_t enable;
@@ -274,7 +275,7 @@ static int fake_pci_write(void *context, uint32_t offset, unsigned int width,
         ++gpu->trigger_attempts;
         gpu->reset_time = gpu->now;
         gpu->quiet_until = gpu->now + 100000u;
-        if ((gpu->enable & 1u) != 0 || (get_config(gpu->pci, 4, 16) & 4u) != 0)
+        if ((gpu->enable & 1u) != gpu->keep_enable || (get_config(gpu->pci, 4, 16) & 4u) != 0)
             gpu->invalid_access = 1;
     }
     if (gpu->writes != gpu->drop_write && (!fail || gpu->fail_applies)) {
@@ -458,6 +459,32 @@ static int test_success(void)
     return 0;
 }
 
+static int test_reset_keeps_override(void)
+{
+    struct fake_gpu gpu;
+    cmp_recovery_io io = interface(&gpu);
+    unsigned int enabled, fault;
+    for (enabled = 0; enabled < 2; ++enabled) {
+        initialize(&gpu);
+        gpu.gfw = 0x123400ffu;
+        gpu.keep_enable = enabled;
+        gpu.enable = 0xa4u | enabled;
+        CHECK(cmp_reset_gpu(&io) == CMP_RECOVERY_OK);
+        CHECK(gpu.enable == (0xa4u | enabled) && gpu.flr && gpu.trigger_attempts == 1);
+        CHECK(!gpu.mmio_writes && unchanged(&gpu) && !gpu.invalid_access);
+    }
+    for (fault = 1; fault <= 14; ++fault) {
+        initialize(&gpu);
+        gpu.gfw = 0x123400ffu;
+        gpu.keep_enable = 1;
+        gpu.fail_write = fault;
+        CHECK(cmp_reset_gpu(&io) != CMP_RECOVERY_OK);
+        CHECK(!gpu.mmio_writes && (gpu.enable & 1u));
+    }
+    CHECK(cmp_reset_gpu(NULL) == CMP_RECOVERY_UNSUPPORTED);
+    return 0;
+}
+
 static int test_write_failures(void)
 {
     struct fake_gpu gpu;
@@ -597,6 +624,9 @@ int main(void)
     if (result != 0)
         return result;
     result = test_success();
+    if (result != 0)
+        return result;
+    result = test_reset_keeps_override();
     if (result != 0)
         return result;
     result = test_write_failures();

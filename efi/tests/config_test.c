@@ -104,6 +104,27 @@ int main(void)
     reject(BASE "pcie=0x5\n");
     reject(BASE "initialize=0x2\n");
     reject(BASE "mig_prepare=0x2\n");
+    reject(BASE "initialize=0x1\nvram48=0x2\n");
+    reject(BASE "initialize=0x1\nvram48=0x1\nvram48=0x1\n");
+    reject("version=1\nscope=all\ndevice=0x2082\ninitialize=0x1\nvram48=0x1\n");
+    reject("version=1\necid=0x123456789abcdef001234567\ndevice=0x20c2\ninitialize=0x1\nvram48=0x1\n");
+    {
+        static const struct { const char *text; int result; } cases[] = {
+            {BASE "initialize=0x1\nvram48=0x1\ntpc5=0x10\npcie=0x4\n", 1},
+            {BASE "vram48=0x1\n", -1},
+            {BASE "initialize=0x1\nvram48=0x1\nmig_prepare=0x1\n", -1},
+            {BASE "initialize=0x1\nvram48=0x1\ntpc_clear=0x1\n", -1},
+            {BASE "initialize=0x1\nvram48=0x1\ntpc128=0x1\n", -1},
+            {"version=1\nscope=all\ndevice=0x2082\ninitialize=0x1\n---\n" BASE "vram48=0x1\n", 1},
+            {"version=1\nscope=all\ndevice=0x2082\ninitialize=0x1\nmig_prepare=0x1\n---\n" BASE "vram48=0x1\n", -1},
+        };
+        for (size_t n = 0; n < sizeof(cases) / sizeof(cases[0]); ++n) {
+            assert(cmp_config_set_parse(cases[n].text, strlen(cases[n].text), &set) == 0);
+            assert(cmp_config_resolve(&set, 0x2082, 0x12345678, UINT64_C(0x9abcdef001234567),
+                                      &resolved, &index) == cases[n].result);
+            assert(cases[n].result < 0 || resolved.vram48 == 1);
+        }
+    }
     reject(BASE "gpc=0x1\ntpc_clear=0x1\n");
     reject(BASE "gen3_disable=0x1\npcie=0x3\n");
     reject(BASE "gpc=0x1\ngpc=0x2\n");

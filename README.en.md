@@ -127,6 +127,12 @@ Boot once and open `EFI/CMPPREBOOT/probe.log`. Each card gets a line like `GPU 0
 | --- | --- | --- |
 | `initialize` | `0x0` / `0x1` | `0x1` runs the preboot initialization that configures VRAM from 10GB to 40GB. It also re-initializes the topology (GPC/TPC ring, NAFLL) after the fuses are written |
 
+| `vram48` | `0x0` / `0x1` | **Experimental, added in this fork, not yet run on real hardware.** `0x1` enables all 12 memory partitions and sets 48GB instead of 40GB. Needs `initialize=0x1` and a per-card (`ecid`) record with `device=0x2082`; can't be combined with `mig_prepare`, `tpc_clear*` or `tpc128` |
+
+`vram48` loads volatile SW-IFF records for the four FBP/FBPA/FBIO/ROP_L2 disable masks (and `gpc`/`tpc*`, if set), resets the card so that they apply before its own start-up, checks that all 12 partitions came up, and only then sets 48GB. No fuse is burned, and a power-off clears it. If a step fails, the factory records are restored and the card is reset, so it boots as a stock card.
+
+It turns on partitions that the factory disabled and usually marked defective. Some cards run them, many don't, and coming up is not proof that they are good: test memory and cores **under load at the same time** before relying on it.
+
 **SM / TPC**
 
 GA100 has 8 GPCs with 8 TPCs each and 2 SMs per TPC, 128 SMs in total.

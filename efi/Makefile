@@ -14,8 +14,8 @@ CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -fpic -ffreestanding \
 LDFLAGS := -nostdlib -znocombreloc -T $(EFI_LIBDIR)/elf_$(ARCH)_efi.lds \
            -shared -Bsymbolic -L$(EFI_LIBDIR)
 HOST_CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -I. -I$(BUILD)
-OBJECTS := main config fuses recovery pcie booter dma initialize boot_config handoff ui
-TESTS := config fuses recovery pcie pci_identity booter initialize boot_config efi_main handoff capabilities ui
+OBJECTS := main config fuses recovery pcie booter dma initialize iff boot_config handoff ui
+TESTS := config fuses recovery pcie pci_identity booter initialize iff boot_config efi_main handoff capabilities ui
 
 .PHONY: all test clean
 all: $(BUILD)/cmp-preboot.efi
@@ -66,6 +66,9 @@ $(BUILD)/booter_test: tests/booter_test.c booter.c booter.h gpu_io.h fuses.h con
 
 $(BUILD)/initialize_test: tests/initialize_test.c initialize.c initialize.h gpu_io.h fuses.c fuses.h config.h Makefile | $(BUILD)
 	$(CC) $(HOST_CFLAGS) tests/initialize_test.c initialize.c fuses.c -o $@
+
+$(BUILD)/iff_test: tests/iff_test.c iff.c iff.h gpu_io.h fuses.h config.h Makefile | $(BUILD)
+	$(CC) $(HOST_CFLAGS) tests/iff_test.c iff.c -o $@
 
 $(BUILD)/boot_config_test: tests/boot_config_test.c boot_config.c boot_config.h Makefile | $(BUILD)
 	$(CC) $(HOST_CFLAGS) tests/boot_config_test.c boot_config.c -o $@

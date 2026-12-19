@@ -514,6 +514,38 @@ static int memory_profiles(void)
     return 0;
 }
 
+static int vram48_profile(void)
+{
+    struct mock mock;
+    cmp_config config;
+    cmp_gpu_io io;
+    unsigned g, station;
+    setup(&mock, &config, &io, 0);
+    config.vram48 = 1;
+    CHECK(cmp_initialize_memory(&config, &io) == CMP_INITIALIZE_VERIFY_FAILED && !mock.writes);
+    reg_at(&mock, 0x820368)->value = 0;
+    reg_at(&mock, 0x820364)->value = 0x600;
+    CHECK(cmp_initialize_memory(&config, &io) == CMP_INITIALIZE_VERIFY_FAILED && !mock.writes);
+    reg_at(&mock, 0x820364)->value = 0;
+    CHECK(cmp_initialize_memory(&config, &io) == CMP_INITIALIZE_OK);
+    CHECK(reg_at(&mock, 0x100ce0)->value == 0x30aU);
+    for (station = 0; station < 24; ++station)
+        CHECK(reg_at(&mock, 0x900204U + station * 0x4000U)->value == 0x02669000);
+
+    setup(&mock, &config, &io, 1);
+    config.vram48 = 1;
+    for (g = 0; g < 8; ++g)
+        if (!(reg_at(&mock, 0x820350)->value & (1U << g)))
+            reg_at(&mock, 0x820c38U + g * 4U)->value = reg_at(&mock, 0x820760U + g * 4U)->value;
+    CHECK(cmp_initialize_topology(&config, &io) == CMP_INITIALIZE_OK);
+    /* No second ring reset: the replayed start-up already enumerated it. */
+    CHECK(reg_at(&mock, 0x120060)->writes == 0 && reg_at(&mock, 0x12004c)->writes == 0);
+    CHECK(reg_at(&mock, 0x820690)->writes == 0 && mock.forbidden == 0);
+    config.values[CMP_FIELD_GPC] ^= 1U;
+    CHECK(cmp_initialize_topology(&config, &io) == CMP_INITIALIZE_VERIFY_FAILED);
+    return 0;
+}
+
 static int topology_success(void)
 {
     struct mock mock;
@@ -1599,6 +1631,9 @@ int main(void)
     if (result)
         return result;
     result = nafll_software_input_boundaries();
+    if (result)
+        return result;
+    result = vram48_profile();
     if (result)
         return result;
     result = topology_success();

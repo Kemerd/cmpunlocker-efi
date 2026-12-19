@@ -166,6 +166,12 @@ static int parse_record(const char *data, size_t size, cmp_config *out, int inhe
                 goto invalid;
             parsed.mig_prepare = (uint32_t)number;
             parsed.options_present |= CMP_CONFIG_MIG_PREPARE;
+        } else if (matches(data + start, key_end - start, "vram48")) {
+            if ((parsed.options_present & CMP_CONFIG_VRAM48) ||
+                hex_value(value, value_size, 1, &number))
+                goto invalid;
+            parsed.vram48 = (uint32_t)number;
+            parsed.options_present |= CMP_CONFIG_VRAM48;
         } else if (matches(data + start, key_end - start, "nafll_repair")) {
             if (hex_value(value, value_size, 1, &number) || (number && parsed.nafll_repair))
                 goto invalid;
@@ -225,6 +231,9 @@ static int parse_record(const char *data, size_t size, cmp_config *out, int inhe
         (parsed.present & (UINT32_C(1) << CMP_FIELD_GEN4)) &&
         parsed.values[CMP_FIELD_GEN4] == 1)
         goto invalid;
+    /* vram48 chooses individual dies' memory, so it is per card and 10 GB only. */
+    if (parsed.vram48 && (parsed.scope_all || parsed.device != 0x2082))
+        goto invalid;
     *out = parsed;
     return 0;
 
@@ -278,6 +287,10 @@ int cmp_config_resolve(const cmp_config_set *set, uint16_t device,
         *out = set->cards[i];
         *card_index = i;
         merge_common(set, out);
+        /* Checked after inheritance: a common record can supply any of these. */
+        if (out->vram48 && (!out->initialize || out->mig_prepare || out->tpc_clear ||
+                            out->tpc_clear2 || out->tpc128))
+            return -1;
         return 1;
     }
     if (!set->has_common || device != set->common.device)

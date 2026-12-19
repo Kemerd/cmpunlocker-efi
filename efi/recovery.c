@@ -276,11 +276,48 @@ static int wait_gfw(const cmp_recovery_io *io)
     return CMP_RECOVERY_TIMEOUT;
 }
 
+static int abandon(const cmp_recovery_io *io, const struct recovery_plan *plan,
+                   int restore_enable, int failure)
+{
+    if (restore_enable)
+        return rollback(io, plan, 1, failure);
+    return pci_write_verified(io, 0x04u, 16, plan->command, COMMAND_MASK) != 0 ?
+        CMP_RECOVERY_RESTORE_FAILED : failure;
+}
+
+static int reset_function(const cmp_recovery_io *io,
+                          const struct recovery_plan *plan, int restore_enable)
+{
+    int result, trigger_result;
+
+    if (pci_write_verified(io, 0x04u, 16, plan->command & ~4u,
+                           COMMAND_MASK) != 0)
+        return abandon(io, plan, restore_enable, CMP_RECOVERY_IO_ERROR);
+    result = wait_transactions(io, plan->pcie);
+    if (result != CMP_RECOVERY_OK)
+        return abandon(io, plan, restore_enable, result);
+
+    /* A failed write can still initiate FLR; never restore EN_SW after this. */
+    trigger_result = io->pci_write(io->mmio.context, plan->pcie + 8u, 16,
+                                   (plan->device_control & DEVICE_CONTROL_MASK) |
+                                   0x8000u);
+    io->stall_us(io->mmio.context, 100000);
+    result = wait_vendor(io);
+    if (result != CMP_RECOVERY_OK)
+        return result;
+    result = restore_config(io, plan);
+    if (result != CMP_RECOVERY_OK)
+        return result;
+    if (trigger_result != 0)
+        return CMP_RECOVERY_IO_ERROR;
+    return wait_gfw(io);
+}
+
 int cmp_recover_gpu(const cmp_recovery_io *io)
 {
     struct recovery_plan plan;
     uint32_t status, disabled;
-    int result, trigger_result;
+    int result;
 
     if (io == NULL || io->mmio.read == NULL || io->mmio.write == NULL ||
         io->pci_read == NULL || io->pci_write == NULL || io->stall_us == NULL)
@@ -299,25 +336,26 @@ int cmp_recover_gpu(const cmp_recovery_io *io)
         return result;
     if (set_enable(io, plan.enable & ~1u, 0) != 0)
         return rollback(io, &plan, 0, CMP_RECOVERY_IO_ERROR);
-    if (pci_write_verified(io, 0x04u, 16, plan.command & ~4u,
-                           COMMAND_MASK) != 0)
-        return rollback(io, &plan, 1, CMP_RECOVERY_IO_ERROR);
-    result = wait_transactions(io, plan.pcie);
-    if (result != CMP_RECOVERY_OK)
-        return rollback(io, &plan, 1, result);
+    return reset_function(io, &plan, 1);
+}
 
-    /* A failed write can still initiate FLR; never restore EN_SW after this. */
-    trigger_result = io->pci_write(io->mmio.context, plan.pcie + 8u, 16,
-                                   (plan.device_control & DEVICE_CONTROL_MASK) |
-                                   0x8000u);
-    io->stall_us(io->mmio.context, 100000);
-    result = wait_vendor(io);
-    if (result != CMP_RECOVERY_OK)
-        return result;
-    result = restore_config(io, &plan);
-    if (result != CMP_RECOVERY_OK)
-        return result;
-    if (trigger_result != 0)
+int cmp_reset_gpu(const cmp_recovery_io *io)
+{
+    struct recovery_plan plan;
+    uint32_t status;
+    int result;
+
+    if (io == NULL || io->mmio.read == NULL || io->mmio.write == NULL ||
+        io->pci_read == NULL || io->pci_write == NULL || io->stall_us == NULL)
+        return CMP_RECOVERY_UNSUPPORTED;
+    if (mmio_read(io, GFW_STATUS, &status) != 0)
         return CMP_RECOVERY_IO_ERROR;
-    return wait_gfw(io);
+    result = make_plan(io, &plan);
+    if (result != CMP_RECOVERY_OK)
+        return result;
+    result = reset_function(io, &plan, 0);
+    /* Start-up with the overlay also trains the extra memory; allow it 6 s in all. */
+    if (result == CMP_RECOVERY_TIMEOUT) result = wait_gfw(io);
+    if (result == CMP_RECOVERY_TIMEOUT) result = wait_gfw(io);
+    return result;
 }
