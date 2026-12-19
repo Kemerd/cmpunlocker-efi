@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 EFI_PATH = r"\EFI\CMPPREBOOT\CMPBOOT.EFI"
 FILES = ("CMPBOOT.EFI", "config.txt", "boot.cfg")
+DEFAULT_PROFILE = ROOT / "default-config.txt"
 
 
 def detect_language(requested="auto", environ=None):
@@ -358,6 +359,22 @@ def edit_grid(grid, original):
     return edit_grid_text(grid, original)
 
 
+def default_profile(path=DEFAULT_PROFILE):
+    """Settings from default-config.txt, or None when the file is missing or unusable."""
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+        pairs = [line.split("=", 1) for line in lines if line and not line.startswith("#")]
+        profile = {key.strip(): int(value, 16) for key, value in pairs}
+        if not profile or len(profile) != len(pairs) or {"version", "ecid", "device", "scope"} & set(profile):
+            raise ValueError(T("只能包含设置项，且不能重复", "only settings are allowed, each at most once"))
+        return profile
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        print(T(f"忽略 {path.name}：{error}", f"Ignoring {path.name}: {error}"))
+        return None
+
+
 def configure_gpu(gpu):
     print(T(f"\n{gpu.bdf}  {gpu.name}  当前 Device ID=0x{gpu.device:04x}",
             f"\n{gpu.bdf}  {gpu.name}  current Device ID=0x{gpu.device:04x}"))
@@ -374,12 +391,24 @@ def configure_gpu(gpu):
                 "A 170HX with an overridden PCI ID should still match the original 0x2082; for a genuinely different GA100 model, enter its original ID."))
         device = hexadecimal(T("启动时匹配的 Device ID", "Device ID to match at boot"), 0xffff, "0x2082", 1)
     config = {"ecid": ecid, "device": device}
+    profile = default_profile() if device == 0x2082 else None
+    if profile:
+        print(T("默认配置（default-config.txt）：", "Default profile (default-config.txt): ") +
+              " ".join(f"{key}=0x{value:x}" for key, value in profile.items()))
+        print(T("注意：屏蔽表来自另一张卡，坏单元因卡而异；启用后请在满载下测试。设置断电即失效，不烧熔丝。",
+                "Note: the masks come from another card and bad units differ per card; test under load. "
+                "Settings are lost at power-off and no fuse is burned."))
+        if choice(T("配置方式", "Setup"), {"1": T("使用默认配置", "Use the default profile"),
+                                         "2": T("逐项选择", "Choose each setting")}, "1") == "1":
+            return {**config, **profile}
     if yes(T("启用 40GB 显存初始化（同时初始化核心拓扑和 NAFLL）", "Enable 40GB VRAM initialization (also initializes core topology and NAFLL)"), True):
         config["initialize"] = 1
-    topology = choice(T("SM / TPC 配置", "SM / TPC configuration"), {
-        "0": keep_label(), "1": T("编辑 TPC 屏蔽矩阵", "Edit the TPC mask matrix"),
-        "2": T("从当前屏蔽中清除指定位", "Clear given bits from the current masks"),
-    }, "0")
+        if device == 0x2082 and yes(T("实验性：启用全部 12 个显存分区并设为 48GB", "Experimental: enable all 12 memory partitions and set 48GB"), False):
+            config["vram48"] = 1
+    topologies = {"0": keep_label(), "1": T("编辑 TPC 屏蔽矩阵", "Edit the TPC mask matrix")}
+    if not config.get("vram48"):
+        topologies["2"] = T("从当前屏蔽中清除指定位", "Clear given bits from the current masks")
+    topology = choice(T("SM / TPC 配置", "SM / TPC configuration"), topologies, "0")
     if topology == "1":
         if not gpu.tpcs:
             print(T("未读到当前屏蔽表，矩阵从全 0 开始，请按已测试的坏 TPC 位置标记。",
@@ -396,7 +425,7 @@ def configure_gpu(gpu):
             config.update((f"tpc{i}", mask) for i, mask in enumerate(tpcs))
             count = open_tpcs(grid)
             print(T(f"开放 {count} 个 TPC，共 {count * 2} SM。", f"{count} TPCs open, {count * 2} SMs."))
-            if yes(T("重新触发 GPC4/5 的 TPC 状态锁存（tpc128）", "Re-strobe the GPC4/5 TPC status latch (tpc128)"), count == 64):
+            if not config.get("vram48") and yes(T("重新触发 GPC4/5 的 TPC 状态锁存（tpc128）", "Re-strobe the GPC4/5 TPC status latch (tpc128)"), count == 64):
                 config["tpc128"] = 1
     elif topology == "2":
         for field, label in (("tpc_clear", "GPC0–3"), ("tpc_clear2", "GPC4–7")):
@@ -422,7 +451,7 @@ def configure_gpu(gpu):
             value = hexadecimal(field, 0xffff, minimum=1)
             if value is not None:
                 config[field] = value
-    if yes(T("启用 MIG 准备", "Enable MIG preparation"), False):
+    if not config.get("vram48") and yes(T("启用 MIG 准备", "Enable MIG preparation"), False):
         config["mig_prepare"] = 1
     if yes(T("启用 PCIe P2P 解锁（多卡直连）", "Enable PCIe P2P unlock (multi-GPU peer-to-peer)"), False):
         config["p2p"] = 1

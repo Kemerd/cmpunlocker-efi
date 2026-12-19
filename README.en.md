@@ -51,7 +51,7 @@ sudo python3 install.py
 
 What it does:
 
-1. Reads each card's ECID and current TPC masks from BAR0, then asks which features to enable per card. TPC masks are edited as an 8×8 matrix: one row per GPC, one column per TPC, 1 = masked; arrow keys move, space toggles, Enter confirms.
+1. Reads each card's ECID and current TPC masks from BAR0, then offers the default profile from `default-config.txt` (48GB, 126 SMs, Gen4; edit the file to change it) or asks which features to enable per card. The default masks come from one specific card, and bad units differ per card, so test under load and adjust. TPC masks are edited as an 8×8 matrix: one row per GPC, one column per TPC, 1 = masked; arrow keys move, space toggles, Enter confirms.
 2. Writes one record per card, keyed by ECID, into a new `config.txt` (replacing the old file entirely), then asks for the ESP and how to handle `boot.cfg`.
 3. Shows the full plan. After you confirm, it builds the EFI (or uses an existing image given with `--efi`), writes it to the ESP, and adds a boot entry with `efibootmgr`, either as the default entry or for the next boot only (BootNext).
 

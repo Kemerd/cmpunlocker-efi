@@ -149,7 +149,12 @@ int main(int argc, char **argv) {
                                 input=text.encode(), capture_output=True)
         self.assertEqual(result.returncode, 0, text)
 
-    def wizard(self, answers, gpu=None):
+    def wizard(self, answers, gpu=None, profile=False):
+        if not profile and len(answers) > 1:
+            at = 2 if gpu and gpu.device != 0x2082 else 1
+            answers = answers[:at] + ["2"] + answers[at:]  # choose each setting
+            if answers[at + 1] != "n":
+                answers.insert(at + 2, "")  # 48GB: no
         with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(self.output):
             result = installer.configure_gpu(gpu or self.gpu)
         if result:
@@ -249,6 +254,22 @@ int main(int argc, char **argv) {
         result = self.wizard([""] * 8)
         self.assertEqual(result, {"ecid": ECID, "device": 0x2082, "initialize": 1})
         self.assertIsNone(self.wizard(["n"]))
+
+    def test_default_profile(self):
+        result = self.wizard(["", ""], profile=True)
+        self.assertEqual((result["ecid"], result["vram48"], result["tpc5"], result["pcie"]), (ECID, 1, 0x10, 4))
+        self.assertEqual(len(result), 14)
+        path = self.root / "profile.txt"
+        self.assertIsNone(installer.default_profile(path))
+        for text in ("ecid=0x1\n", "gpc=0x0\ngpc=0x0\n", "gpc=what\n", "gpc\n", "# empty\n"):
+            path.write_text(text)
+            with contextlib.redirect_stdout(self.output):
+                self.assertIsNone(installer.default_profile(path), text)
+
+    def test_48gb_wizard_hides_conflicting_options(self):
+        result = self.wizard(["", "2", "", "y", "1", "a", "", "4", "0", "n", "n"], profile=True)
+        self.assertEqual((result["vram48"], result["gpc"], result["pcie"]), (1, 0, 4))
+        self.assertFalse({"tpc128", "mig_prepare", "tpc_clear"} & set(result))
 
     def test_full_unlock_wizard(self):
         result = self.wizard(["y", "y", "1", "a", "", "", "4", "1", "y", "y", "y", "123", "456"])
